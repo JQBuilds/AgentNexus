@@ -1,0 +1,37 @@
+# Workspace operations are supplied as an explicitly scoped MCP server via ACP.
+# Keep external execution and recursive/network tools out of the ACP profile.
+- id: tool-bash
+  disabled: true
+- id: tool-pwsh
+  disabled: true
+- id: tool-jobs
+  disabled: true
+- id: tool-web
+  disabled: true
+- id: tool-goal
+  disabled: true
+- id: tool-skill
+  disabled: true
+- id: tool-subagent
+  disabled: true
+- id: tool-subagent-fork
+  disabled: true
+- id: tool-subagent-control
+  disabled: true
+- id: tool-agent-team
+  disabled: true
+- id: tool-workflow
+  disabled: true
+- id: session-title-llm
+  disabled: true
+
+- id: tool-working-directory
+  disabled: true
+- id: skill-filesystem
+  disabled: true
+- id: agent-instructions
+  disabled: true
+- id: tool-fs
+  disabled: true
+- id: tool-fs-search
+  disabled: true
