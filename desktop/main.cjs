@@ -11,7 +11,18 @@ const { pathToFileURL, fileURLToPath } = require('node:url');
 
 const { loadPaths, savePathOverrides, validateDirectoryPath, PATH_KEYS } = require('./paths.cjs');
 const { DEFAULT_NOTIFICATIONS, mergeNotificationPrefs, NotificationManager } = require('./notifications.cjs');
-const { scanLocalReleases, verifyLocalInstaller } = require('./updater.cjs');
+const {
+  GITHUB_REPO_SLUG,
+  GITHUB_REPO_URL,
+  assertTrustedUrl,
+  scanLocalReleases,
+  checkUpdates,
+  downloadAndVerifyRemoteRelease,
+  verifyLocalInstaller,
+  readUpdateTransaction,
+  writeUpdateTransaction,
+  evaluateStartupTransaction,
+} = require('./updater.cjs');
 const { buildExportDocument, validateAndDiffImport, backupBeforeImport } = require('./config-io.cjs');
 
 const root = path.resolve(__dirname, '..');
@@ -105,6 +116,7 @@ const DEFAULT_PREFS = {
   closeAction: 'exit',
   trayEnabled: true,
   launchAtLogin: false,
+  autoCheckUpdates: false,
   fontSize: 'default',
   density: 'comfortable',
   rememberBounds: true,
@@ -146,6 +158,7 @@ function publicPreferences() {
     closeAction: prefs.closeAction,
     trayEnabled: prefs.trayEnabled,
     launchAtLogin: prefs.launchAtLogin,
+    autoCheckUpdates: Boolean(prefs.autoCheckUpdates),
     fontSize: prefs.fontSize,
     density: prefs.density,
     rememberBounds: prefs.rememberBounds,
@@ -799,7 +812,56 @@ handle('config-apply-import', async (rawDoc) => {
   };
 });
 
-handle('updates-check', () => scanLocalReleases(paths.releases, appVersion));
+async function checkDbCompatibility(minSchema = 1, targetSchema = 1) {
+  if (!backendOnline || !port) {
+    return {
+      compatible: false,
+      integrity_ok: false,
+      current_schema: 0,
+      min_schema: minSchema,
+      target_schema: targetSchema,
+      reason: '本地后端当前未连接，无法校验数据库兼容性。',
+    };
+  }
+  return request('GET', `/system/db-compatibility?min_schema=${Number(minSchema) || 1}&target_schema=${Number(targetSchema) || 1}`);
+}
+
+handle('updates-check', async (options = {}) => {
+  const online = options?.online !== false;
+  const result = await checkUpdates({
+    releasesDir: paths.releases,
+    currentVersion: appVersion,
+    online,
+    mockApiUrl: smoke && typeof options?.mockApiUrl === 'string' ? options.mockApiUrl : '',
+    allowLoopbackMock: smoke,
+  });
+  if (result.availableUpdate?.source === 'github') {
+    notifications.notify({
+      category: 'updateAvailable',
+      dedupeKey: `update:${result.availableUpdate.version}`,
+      title: `发现 Agent Nexus 新版本 v${result.availableUpdate.version}`,
+      safeBody: 'GitHub Releases 已发布新版本，可前往「设置 → 关于与更新」下载校验后升级。',
+      body: `GitHub Releases (${GITHUB_REPO_SLUG}) 已发布 v${result.availableUpdate.version}。`,
+      target: { page: 'settings', tab: 'about' },
+    });
+  }
+  return result;
+});
+
+handle('updates-download', async (releasePayload) => {
+  const verified = await downloadAndVerifyRemoteRelease({
+    release: releasePayload,
+    tempDir: paths.temp,
+    releasesDir: paths.releases,
+    currentVersion: appVersion,
+    allowLoopbackMock: smoke,
+    onProgress: (prog) => {
+      mainWindow?.webContents.send('nexus:update-progress', prog);
+    },
+  });
+  const dbCompatibility = await checkDbCompatibility(verified.minDbSchema, verified.targetDbSchema);
+  return { ...verified, dbCompatibility };
+});
 
 handle('updates-pick-verify', async (directPath) => {
   let filePath = directPath;
@@ -812,17 +874,143 @@ handle('updates-pick-verify', async (directPath) => {
     if (selected.canceled || !selected.filePaths[0]) return null;
     filePath = selected.filePaths[0];
   }
-  return verifyLocalInstaller(filePath);
+  const verified = await verifyLocalInstaller(filePath);
+  const dbCompatibility = await checkDbCompatibility(verified.minDbSchema, verified.targetDbSchema);
+  return { ...verified, dbCompatibility };
 });
 
-handle('updates-launch-installer', async (filePath) => {
+async function executeProtectedUpgrade({ filePath, targetVersion, dryRun = false }) {
   const info = await verifyLocalInstaller(filePath);
   if (info.checksumFileFound && info.checksumMatched === false) {
-    throw new Error('安装包 SHA-256 校验失败，已阻止启动。');
+    throw new Error('安装包 SHA-256 校验不匹配，已阻止启动。');
   }
-  const err = await shell.openPath(info.path);
-  if (err) throw new Error(err);
-  return { launched: true, path: info.path };
+  if (info.expectedSha512 && info.sha512Matched === false) {
+    throw new Error('安装包 latest.yml SHA-512 校验不匹配，已阻止启动。');
+  }
+  const compat = await checkDbCompatibility(info.minDbSchema, info.targetDbSchema);
+  if (!compat.compatible) {
+    throw new Error(`数据库兼容性检查未通过：${compat.reason}`);
+  }
+  const toVer = targetVersion || info.detectedVersion || 'next';
+  const safeLabel = `pre-update-v${appVersion}-to-v${toVer}`.replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 24);
+  const backup = await request('POST', '/system/backup', { label: safeLabel });
+
+  const localList = scanLocalReleases(paths.releases, appVersion);
+  const currentLocal = localList.find((r) => r.isCurrent);
+  const rollbackInstallerPath = currentLocal?.installerPath || '';
+
+  const transaction = writeUpdateTransaction(paths.data, {
+    status: 'installing',
+    fromVersion: appVersion,
+    toVersion: toVer,
+    installerPath: info.path,
+    installerSha256: info.sha256,
+    rollbackInstallerPath,
+    dataBackupPath: backup.path,
+    startedAt: new Date().toISOString(),
+  });
+
+  if (!dryRun) {
+    const err = await shell.openPath(info.path);
+    if (err) throw new Error(err);
+  }
+  return {
+    launched: !dryRun,
+    path: info.path,
+    backupPath: backup.path,
+    rollbackInstallerPath,
+    transaction,
+  };
+}
+
+handle('updates-apply', async (payload = {}) => executeProtectedUpgrade({
+  filePath: payload.filePath,
+  targetVersion: payload.targetVersion,
+  dryRun: Boolean(payload.dryRun),
+}));
+
+handle('updates-launch-installer', async (filePath) => executeProtectedUpgrade({
+  filePath,
+  dryRun: false,
+}));
+
+handle('updates-status', () => ({
+  repo: GITHUB_REPO_SLUG,
+  repoUrl: GITHUB_REPO_URL,
+  transaction: readUpdateTransaction(paths.data),
+  localReleases: scanLocalReleases(paths.releases, appVersion),
+}));
+
+handle('updates-rollback', async (payload = {}) => {
+  const { installerPath, restoreDataBackup = false, dryRun = false } = payload || {};
+  if (!installerPath || typeof installerPath !== 'string') {
+    throw new Error('请指定要回滚的历史版本安装包路径。');
+  }
+  const info = await verifyLocalInstaller(installerPath);
+  if (info.checksumFileFound && info.checksumMatched === false) {
+    throw new Error('回滚安装包 SHA-256 校验不匹配，已终止回滚。');
+  }
+  let safetyBackupPath = '';
+  if (backendOnline && port) {
+    const snap = await request('POST', '/system/backup', { label: 'before-rollback' }).catch(() => null);
+    if (snap?.path) safetyBackupPath = snap.path;
+  }
+
+  const prevTx = readUpdateTransaction(paths.data);
+  let restoredDataFrom = '';
+  if (restoreDataBackup && prevTx?.dataBackupPath && fs.existsSync(path.join(prevTx.dataBackupPath, 'nexus.sqlite3'))) {
+    // Stop own backend cleanly before replacing SQLite WAL files
+    if (child && child.exitCode === null) {
+      if (port) {
+        await fetch('http://127.0.0.1:' + port + '/shutdown', {
+          method: 'POST', headers: { 'x-nexus-token': token }, signal: AbortSignal.timeout(2000),
+        }).catch(() => {});
+      }
+      await Promise.race([childExit, new Promise((r) => setTimeout(r, 3000))]);
+      killOwnBackend(child);
+    }
+    for (const suffix of ['-wal', '-shm']) {
+      try { fs.unlinkSync(path.join(paths.data, 'nexus.sqlite3' + suffix)); } catch {}
+    }
+    for (const fname of ['nexus.sqlite3', 'desktop.json', 'paths.json']) {
+      const src = path.join(prevTx.dataBackupPath, fname);
+      if (fs.existsSync(src)) {
+        fs.copyFileSync(src, path.join(paths.data, fname));
+      }
+    }
+    restoredDataFrom = prevTx.dataBackupPath;
+    if (dryRun) {
+      backendReady = startBackendProcess().catch((error) => {
+        launchError = error.message;
+        backendOnline = false;
+      });
+      await backendReady;
+      if (backendOnline && !smoke) startEvents();
+    }
+  }
+
+  const tx = writeUpdateTransaction(paths.data, {
+    status: 'rolled_back',
+    fromVersion: appVersion,
+    toVersion: info.detectedVersion || 'previous',
+    installerPath: info.path,
+    safetyBackupPath,
+    restoredDataFrom,
+    rolledBackAt: new Date().toISOString(),
+  });
+
+  if (!dryRun) {
+    const err = await shell.openPath(info.path);
+    if (err) throw new Error(err);
+  }
+  return { launched: !dryRun, path: info.path, safetyBackupPath, restoredDataFrom, transaction: tx };
+});
+
+handle('open-external-release', async (rawUrl) => {
+  const target = rawUrl || `${GITHUB_REPO_URL}/releases`;
+  const parsed = assertTrustedUrl(target, { mustMatchRepoPrefix: true });
+  await shell.openExternal(parsed.toString());
+  return { opened: parsed.toString() };
 });
 
 handle('history-save-export', async () => {
@@ -881,6 +1069,9 @@ handle('preferences', (next) => {
     if (typeof next.launchAtLogin === 'boolean') {
       prefs.launchAtLogin = next.launchAtLogin;
       applyLoginItem(prefs.launchAtLogin);
+    }
+    if (typeof next.autoCheckUpdates === 'boolean') {
+      prefs.autoCheckUpdates = next.autoCheckUpdates;
     }
     if (['compact', 'default', 'comfortable'].includes(next.fontSize)) prefs.fontSize = next.fontSize;
     if (['compact', 'comfortable'].includes(next.density)) prefs.density = next.density;
@@ -984,6 +1175,7 @@ function createWindow() {
   const windowIcon = resolveAsset('build/icon.ico') || resolveAsset('build/icon.png') || undefined;
 
   mainWindow = new BrowserWindow({
+    title: 'Agent Nexus',
     width: Math.max(820, Math.min(Number(width) || 1330, 2400)),
     height: Math.max(600, Math.min(Number(height) || 870, 1600)),
     ...(inView ? { x, y } : {}),
@@ -1083,11 +1275,40 @@ if (ready) app.whenReady().then(async () => {
   await backendReady;
   if (backendOnline) {
     startEvents();
+    const compat = await checkDbCompatibility(1, 1).catch(() => ({ integrity_ok: true }));
+    evaluateStartupTransaction({
+      dataDir: paths.data,
+      currentVersion: appVersion,
+      backendOnline: true,
+      dbIntegrityOk: Boolean(compat.integrity_ok),
+    });
     if (!smoke) {
       void pollObservationInMain();
       bgPollTimer = setInterval(() => { void pollObservationInMain(); }, 4500);
+      if (prefs.autoCheckUpdates) {
+        setTimeout(() => {
+          checkUpdates({ releasesDir: paths.releases, currentVersion: appVersion, online: true }).then((res) => {
+            if (res.availableUpdate?.source === 'github') {
+              notifications.notify({
+                category: 'updateAvailable',
+                dedupeKey: `update:${res.availableUpdate.version}`,
+                title: `发现 Agent Nexus 新版本 v${res.availableUpdate.version}`,
+                safeBody: 'GitHub Releases 已发布新版本，可前往「设置 → 关于与更新」下载校验后升级。',
+                body: `GitHub Releases (${GITHUB_REPO_SLUG}) 已发布 v${res.availableUpdate.version}。`,
+                target: { page: 'settings', tab: 'about' },
+              });
+            }
+          }).catch(() => {});
+        }, 4000);
+      }
     }
   } else {
+    evaluateStartupTransaction({
+      dataDir: paths.data,
+      currentVersion: appVersion,
+      backendOnline: false,
+      dbIntegrityOk: false,
+    });
     broadcastBackendStatus();
   }
   if (smoke) {

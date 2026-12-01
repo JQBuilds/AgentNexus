@@ -86,8 +86,38 @@ $destInstaller = Join-Path $releaseDir $installerName
 Copy-Item -LiteralPath $builtInstaller -Destination $destInstaller -Force
 
 $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $destInstaller).Hash.ToLower()
-$sizeBytes = (Get-Item -LiteralPath $destInstaller).Length
-"$hash  $installerName" | Set-Content -Path (Join-Path $releaseDir 'SHA256SUMS.txt') -Encoding UTF8
+$bytes = [System.IO.File]::ReadAllBytes($destInstaller)
+$sha512 = [Convert]::ToBase64String([System.Security.Cryptography.SHA512]::HashData($bytes))
+$sizeBytes = $bytes.Length
+
+$builtLatestYml = Join-Path $root 'release-dist\latest.yml'
+$destLatestYml = Join-Path $releaseDir 'latest.yml'
+if (Test-Path $builtLatestYml) {
+  $ymlContent = (Get-Content -Raw -LiteralPath $builtLatestYml).TrimEnd()
+  if ($ymlContent -notmatch 'minDbSchema:') {
+    $ymlContent += "`r`nminDbSchema: 1`r`ntargetDbSchema: 1`r`n"
+  }
+  Set-Content -Path $destLatestYml -Value $ymlContent -Encoding UTF8 -NoNewline
+} else {
+  @"
+version: $version
+files:
+  - url: $installerName
+    sha512: $sha512
+    size: $sizeBytes
+path: $installerName
+sha512: $sha512
+releaseDate: '$buildDate'
+minDbSchema: 1
+targetDbSchema: 1
+"@ | Set-Content -Path $destLatestYml -Encoding UTF8
+}
+
+$ymlSha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $destLatestYml).Hash.ToLower()
+@(
+  "$hash  $installerName",
+  "$ymlSha256  latest.yml"
+) | Set-Content -Path (Join-Path $releaseDir 'SHA256SUMS.txt') -Encoding UTF8
 
 @"
 # Agent Nexus v$version Release Notes
@@ -96,18 +126,21 @@ $sizeBytes = (Get-Item -LiteralPath $destInstaller).Length
 - **Git Commit**: $commit
 - **Build Date (UTC)**: $buildDate
 - **Platform**: Windows x64 (NSIS Installer)
+- **Official Update Channel**: https://github.com/JQBuilds/AgentNexus/releases
 - **Installer**: ``$installerName`` ($sizeBytes bytes)
 - **SHA-256**: ``$hash``
-- **Signature**: Unsigned (local build; verify via ``SHA256SUMS.txt``)
+- **SHA-512 (Base64)**: ``$sha512``
+- **DB Schema Compatibility**: ``minDbSchema: 1`` / ``targetDbSchema: 1``
+- **Signature**: Unsigned (local build; verified via HTTPS GitHub Releases + ``SHA256SUMS.txt`` & ``latest.yml``)
 
 ## Highlights
-- First formal Windows desktop release of **Agent Nexus** (Antigravity-led, Codex-executed, Agent Nexus-observed).
-- Unified ``D:\AgentNexus`` data layout separated from the official installation directory (``D:\Program Files\Agent Nexus``), preserving ``D:\Codex_skills`` untouched.
-- Self-contained Electron frontend + PyInstaller FastAPI backend (zero manual npm/pip/PowerShell required after install).
-- Independent terracotta orbital brand icon across installer, EXE, shortcuts, taskbar, tray, and About page.
-- Windows System Tray with live real-event status, configurable close-to-tray, and zero background model inference.
-- Windows Native Notifications with 6 category toggles, deduplication, throttling, privacy mode, and click-to-navigate.
-- Claude Desktop-style 7-category Settings page, versioned Config Export/Import (``schema_version: 1``) with diff preview and auto-backup, SQLite safe online backup, and honest local update verification.
+- Configured official GitHub Releases remote update channel (``JQBuilds/AgentNexus``) with 5-layer update security:
+  1. Strict HTTPS host & repository allowlist.
+  2. Dual cryptographic verification (``SHA256SUMS.txt`` SHA-256 + ``latest.yml`` SHA-512 & byte size) plus Windows Authenticode inspection.
+  3. Three-step user-authorized upgrade (Check -> Download & Verify -> Auto-Backup & Launch Installer; zero silent background installs).
+  4. SQLite ``user_version`` database compatibility pre-check before upgrade.
+  5. Automatic pre-update SQLite online backup, transaction tracking, and one-click historical version rollback.
+- Preserves unified ``D:\AgentNexus`` data layout separated from ``D:\Program Files\Agent Nexus`` and keeps ``D:\Codex_skills`` untouched.
 "@ | Set-Content -Path (Join-Path $releaseDir 'RELEASE_NOTES.md') -Encoding UTF8
 
 @"
@@ -147,9 +180,9 @@ $sizeBytes = (Get-Item -LiteralPath $destInstaller).Length
 @"
 # Agent Nexus v$version Known Issues
 
-1. **Unsigned Installer**: No commercial Windows code-signing certificate is configured for this local build. Windows SmartScreen may display an unknown publisher prompt; always verify ``SHA256SUMS.txt`` before launching.
-2. **Remote Auto-Update Not Configured**: No remote release server or GitHub Releases channel is configured yet. Software updates currently use local release directory scanning (``D:\AgentNexus\releases``) and manual SHA-256 verified installer upgrades.
-3. **Language Selection Scope**: Switching language to English in Settings persists the preference, while primary desktop UI copy remains Simplified Chinese in v0.1.0.
+1. **Unsigned Installer**: No commercial Windows code-signing certificate is configured for this local build. Windows SmartScreen may display an unknown publisher prompt; always verify ``SHA256SUMS.txt`` and ``latest.yml`` before launching.
+2. **User-Authorized Upgrade Flow**: Remote updates via GitHub Releases (``JQBuilds/AgentNexus``) require explicit user confirmation after dual SHA-256 / SHA-512 verification and automatic SQLite backup; background silent installation is intentionally disabled until commercial code signing is configured.
+3. **Language Selection Scope**: Switching language to English in Settings persists the preference, while primary desktop UI copy remains Simplified Chinese in v$version.
 4. **External Agent Dependencies**: Antigravity, Codex CLI, DeepSeek Harness, and optional paid API providers are external dependencies and are not bundled into this installer.
 "@ | Set-Content -Path (Join-Path $releaseDir 'KNOWN_ISSUES.md') -Encoding UTF8
 

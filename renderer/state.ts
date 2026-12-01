@@ -20,6 +20,7 @@ export const defaultPreferences: Preferences = {
   closeAction: 'exit',
   trayEnabled: true,
   launchAtLogin: false,
+  autoCheckUpdates: false,
   fontSize: 'default',
   density: 'comfortable',
   rememberBounds: true,

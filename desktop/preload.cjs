@@ -18,8 +18,13 @@ contextBridge.exposeInMainWorld('nexus', {
   configValidateImport: invoke('nexus:config-validate-import'),
   configApplyImport: invoke('nexus:config-apply-import'),
   updatesCheck: invoke('nexus:updates-check'),
+  updatesDownload: invoke('nexus:updates-download'),
   updatesPickVerify: invoke('nexus:updates-pick-verify'),
+  updatesApply: invoke('nexus:updates-apply'),
   updatesLaunchInstaller: invoke('nexus:updates-launch-installer'),
+  updatesStatus: invoke('nexus:updates-status'),
+  updatesRollback: invoke('nexus:updates-rollback'),
+  openExternalRelease: invoke('nexus:open-external-release'),
   historySaveExport: invoke('nexus:history-save-export'),
   saveCredential: invoke('nexus:credentials'),
   pickAgentExecutable: invoke('nexus:agent-executable'),
@@ -47,5 +52,10 @@ contextBridge.exposeInMainWorld('nexus', {
     const wrapped = (_event, status) => listener(status);
     ipcRenderer.on('nexus:backend-status', wrapped);
     return () => ipcRenderer.removeListener('nexus:backend-status', wrapped);
+  },
+  onUpdateProgress(listener) {
+    const wrapped = (_event, progress) => listener(progress);
+    ipcRenderer.on('nexus:update-progress', wrapped);
+    return () => ipcRenderer.removeListener('nexus:update-progress', wrapped);
   },
 });

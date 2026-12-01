@@ -2,12 +2,13 @@
 
 Agent Nexus 是 Windows 上独立运行的本地多 Agent 协作观察与桌面工作台，长期坚持 **Antigravity-led, Codex-executed, Agent Nexus-observed** 协作模式。
 
-## 正式版安装、升级与卸载（Windows x64）
+## 正式版安装、在线更新与卸载（Windows x64）
 
-- **正式安装包目录**：`D:\AgentNexus\releases\v0.1.0\AgentNexus-Setup-0.1.0-x64.exe`（附 `SHA256SUMS.txt`、`RELEASE_NOTES.md`、`INSTALL.md`、`KNOWN_ISSUES.md`）
+- **官方 GitHub 仓库与更新源**：https://github.com/JQBuilds/AgentNexus/releases
+- **本地正式安装包归档**：`D:\AgentNexus\releases\v0.1.1\AgentNexus-Setup-0.1.1-x64.exe`（附 `latest.yml`、`SHA256SUMS.txt`、`RELEASE_NOTES.md`、`INSTALL.md`、`KNOWN_ISSUES.md`，同时保留历史 `v0.1.0` 用于随时回滚）
 - **默认正式安装位置**：`D:\Program Files\Agent Nexus`（支持安装向导自定义路径，自包含 Electron 前端与 PyInstaller Python 后端，安装后无需手动运行 `npm` / `pip` / PowerShell）
 - **启动方式**：桌面快捷方式、开始菜单「Agent Nexus」，或直接双击 `D:\Program Files\Agent Nexus\AgentNexus.exe`
-- **覆盖升级**：直接运行新版 `AgentNexus-Setup-<version>-x64.exe` 覆盖安装，默认保留全部数据与协作历史。
+- **在线更新与回滚**：在「设置 → 关于与更新」点击「检查在线更新」，通过 HTTPS 白名单拉取 GitHub Releases 新版本，经 SHA-256 + SHA-512 双哈希校验、数据库兼容性预检与自动 SQLite 备份后由用户确认启动升级；支持一键回滚至 `D:\AgentNexus\releases` 中的历史版本。
 - **卸载**：通过 Windows「设置 → 应用」或安装目录卸载程序移除，仅删除应用程序文件、快捷方式及自身注册项，**默认完整保留** `D:\AgentNexus` 与 `D:\Codex_skills`。
 
 ## 统一 D 盘目录结构

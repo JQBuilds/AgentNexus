@@ -70,6 +70,7 @@ export type Preferences = {
   closeAction: 'exit' | 'tray';
   trayEnabled: boolean;
   launchAtLogin: boolean;
+  autoCheckUpdates: boolean;
   fontSize: 'compact' | 'default' | 'comfortable';
   density: 'compact' | 'comfortable';
   rememberBounds: boolean;
@@ -169,14 +170,62 @@ export type LocalReleaseEntry = {
   hasChecksums: boolean;
   hasNotes: boolean;
   isNewer: boolean;
+  isCurrent?: boolean;
+  canRollback?: boolean;
+};
+export type RemoteReleaseEntry = {
+  version: string;
+  tag: string;
+  publishedAt: string;
+  htmlUrl: string;
+  releaseNotes: string;
+  installerName: string;
+  installerUrl: string;
+  size: number;
+  expectedSha256: string | null;
+  expectedSha512: string | null;
+  hasSha256Sums: boolean;
+  hasLatestYml: boolean;
+  rawSha256Text?: string;
+  rawLatestYmlText?: string;
+  minDbSchema: number;
+  targetDbSchema: number;
+  isNewer: boolean;
+};
+export type DbCompatibility = {
+  compatible: boolean;
+  integrity_ok: boolean;
+  current_schema: number;
+  min_schema: number;
+  target_schema: number;
+  reason: string;
+};
+export type UpdateTransaction = {
+  status: 'installing' | 'completed' | 'failed' | 'rolled_back';
+  fromVersion: string;
+  toVersion: string;
+  installerPath: string;
+  rollbackInstallerPath?: string;
+  dataBackupPath?: string;
+  startedAt?: string;
+  completedAt?: string;
+  failedAt?: string;
+  failureReason?: string;
+  rollbackAvailable?: boolean;
 };
 export type UpdateCheckResult = {
   currentVersion: string;
   remoteChannelConfigured: boolean;
+  provider?: string;
+  repo?: string;
+  repoUrl?: string;
   remoteStatus: string;
+  onlineCheckOk: boolean;
+  onlineError: string;
+  remoteLatest: RemoteReleaseEntry | null;
   releasesDir: string;
   localReleases: LocalReleaseEntry[];
-  availableUpdate: LocalReleaseEntry | null;
+  availableUpdate: ({ source: 'github' } & RemoteReleaseEntry) | ({ source: 'local' } & LocalReleaseEntry) | null;
   checkedAt: string;
 };
 export type VerifiedInstaller = {
@@ -188,9 +237,19 @@ export type VerifiedInstaller = {
   expectedSha256: string | null;
   checksumFileFound: boolean;
   checksumMatched: boolean | null;
+  sha512?: string;
+  expectedSha512?: string | null;
+  sha512Matched?: boolean | null;
   signed: boolean;
+  authenticodeStatus?: string;
+  signerSubject?: string;
   signatureNote: string;
+  minDbSchema?: number;
+  targetDbSchema?: number;
+  source?: 'github' | 'local';
+  dbCompatibility?: DbCompatibility;
 };
+export type UpdateProgress = { transferred: number; total: number; percent: number | null };
 export type StateResponse = { runs: Run[]; workspace: string; output: string; mock: boolean; version?: string };
 export type ObservationSession = [string, string, number];
 export type ObservationEvent = {
@@ -269,9 +328,18 @@ declare global {
       configPickImport: () => Promise<ConfigImportPreview | null>;
       configValidateImport: (doc: Record<string, unknown>) => Promise<{ valid: boolean; diffs: ConfigDiffItem[] }>;
       configApplyImport: (doc: Record<string, unknown>) => Promise<{ applied: boolean; backupPath: string; changes: number; preferences: Preferences }>;
-      updatesCheck: () => Promise<UpdateCheckResult>;
+      updatesCheck: (options?: { online?: boolean; mockApiUrl?: string }) => Promise<UpdateCheckResult>;
+      updatesDownload: (release: RemoteReleaseEntry) => Promise<VerifiedInstaller>;
       updatesPickVerify: (directPath?: string) => Promise<VerifiedInstaller | null>;
+      updatesApply: (payload: { filePath: string; targetVersion?: string; dryRun?: boolean }) => Promise<{
+        launched: boolean; path: string; backupPath: string; rollbackInstallerPath: string; transaction: UpdateTransaction;
+      }>;
       updatesLaunchInstaller: (filePath: string) => Promise<{ launched: boolean; path: string }>;
+      updatesStatus: () => Promise<{ repo: string; repoUrl: string; transaction: UpdateTransaction | null; localReleases: LocalReleaseEntry[] }>;
+      updatesRollback: (payload: { installerPath: string; restoreDataBackup?: boolean; dryRun?: boolean }) => Promise<{
+        launched: boolean; path: string; safetyBackupPath: string; restoredDataFrom: string; transaction: UpdateTransaction;
+      }>;
+      openExternalRelease: (url?: string) => Promise<{ opened: string }>;
       historySaveExport: () => Promise<{ path: string; session_count: number } | null>;
       window: (action: 'minimize' | 'maximize' | 'close' | 'quit') => Promise<void>;
       saveCredential: (id: string, key: string) => Promise<{ configured: boolean }>;
@@ -284,6 +352,7 @@ declare global {
       onAction: (listener: (action: 'new' | 'sidebar' | 'settings' | 'back' | 'forward') => void) => () => void;
       onNavigate: (listener: (target: NavigateTarget) => void) => () => void;
       onBackendStatus: (listener: (status: { online: boolean; error: string; pid: number | null }) => void) => () => void;
+      onUpdateProgress: (listener: (progress: UpdateProgress) => void) => () => void;
     };
   }
 }

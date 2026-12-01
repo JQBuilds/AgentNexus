@@ -1,14 +1,14 @@
 import { useEffect, useState } from 'react';
 import {
-  AppWindow, Bell, Boxes, CheckCircle2, Database, Download, FolderOpen, HardDrive,
-  Info, Moon, Palette, RefreshCw, ShieldCheck, Sliders, Sun, Trash2, Upload, AlertTriangle,
+  AppWindow, Bell, Boxes, CheckCircle2, Database, Download, ExternalLink, FolderOpen, HardDrive,
+  Info, Moon, Palette, RefreshCw, RotateCcw, ShieldCheck, Sliders, Sun, Trash2, Upload, AlertTriangle,
 } from 'lucide-react';
 import { ConfigForm } from './chat';
 import { loadAgents, notify, refreshObservation, updatePreferences, useApp, useConfiguration } from './state';
 import { Brand, Disclosure, PageHeading, connectionLabel } from './ui';
 import type {
   AppInfo, ConfigImportPreview, McpDiagnostics, PathKey, PathsConfig,
-  SettingsTab, SystemSummary, UpdateCheckResult, VerifiedInstaller,
+  SettingsTab, SystemSummary, UpdateCheckResult, UpdateProgress, UpdateTransaction, VerifiedInstaller,
 } from './types';
 
 const NAV_ITEMS: { id: SettingsTab; label: string; icon: typeof Sliders }[] = [
@@ -70,7 +70,10 @@ export function SettingsPage() {
   const [summary, setSummary] = useState<SystemSummary | null>(null);
   const [mcpDiag, setMcpDiag] = useState<McpDiagnostics | null>(null);
   const [updateCheck, setUpdateCheck] = useState<UpdateCheckResult | null>(null);
+  const [updateTx, setUpdateTx] = useState<UpdateTransaction | null>(null);
+  const [dlProgress, setDlProgress] = useState<UpdateProgress | null>(null);
   const [verifiedInstaller, setVerifiedInstaller] = useState<VerifiedInstaller | null>(null);
+  const [restoreDbOnRollback, setRestoreDbOnRollback] = useState(false);
   const [importPreview, setImportPreview] = useState<ConfigImportPreview | null>(null);
   const [pendingDataPath, setPendingDataPath] = useState<string | null>(null);
   const [busy, setBusy] = useState('');
@@ -80,11 +83,20 @@ export function SettingsPage() {
   const loadSummary = () => window.nexus.api<SystemSummary>('systemSummary').then(setSummary).catch(notify);
   const loadAppInfo = () => window.nexus.appInfo().then(setAppInfo).catch(notify);
   const loadMcp = () => window.nexus.mcpDiagnostics().then(setMcpDiag).catch(notify);
-  const checkLocalUpdates = () => window.nexus.updatesCheck().then(setUpdateCheck).catch(notify);
+  const loadUpdateStatus = () => window.nexus.updatesStatus().then((s) => setUpdateTx(s.transaction)).catch(() => {});
+  const runUpdatesCheck = (online = true) => {
+    setBusy('check-updates');
+    return window.nexus.updatesCheck({ online })
+      .then((res) => { setUpdateCheck(res); return res; })
+      .catch(notify)
+      .finally(() => setBusy(''));
+  };
 
   useEffect(() => {
     void loadAppInfo();
     void loadPathsData();
+    const offProg = window.nexus.onUpdateProgress((p) => setDlProgress(p));
+    return () => offProg();
   }, []);
 
   useEffect(() => {
@@ -97,7 +109,8 @@ export function SettingsPage() {
     if (settingsTab === 'data-backup') void loadSummary();
     if (settingsTab === 'about') {
       void loadAppInfo();
-      void checkLocalUpdates();
+      void loadUpdateStatus();
+      void runUpdatesCheck(false);
     }
   }, [settingsTab]);
 
@@ -205,6 +218,53 @@ export function SettingsPage() {
     try {
       const res = await window.nexus.updatesPickVerify(directPath);
       if (res) setVerifiedInstaller(res);
+    } catch (error) {
+      notify(error);
+    } finally {
+      setBusy('');
+    }
+  }
+
+  async function handleDownloadRemote() {
+    if (!updateCheck?.remoteLatest) return;
+    setBusy('download-update');
+    setDlProgress({ transferred: 0, total: updateCheck.remoteLatest.size || 0, percent: 0 });
+    try {
+      const res = await window.nexus.updatesDownload(updateCheck.remoteLatest);
+      setVerifiedInstaller(res);
+      await runUpdatesCheck(false);
+      notify(`v${res.detectedVersion || updateCheck.remoteLatest.version} 已下载并通过完整性校验，确认后可执行备份升级。`);
+    } catch (error) {
+      notify(error);
+    } finally {
+      setDlProgress(null);
+      setBusy('');
+    }
+  }
+
+  async function handleAuthorizedUpgrade() {
+    if (!verifiedInstaller) return;
+    setBusy('apply-update');
+    try {
+      const res = await window.nexus.updatesApply({
+        filePath: verifiedInstaller.path,
+        targetVersion: verifiedInstaller.detectedVersion || undefined,
+      });
+      await loadUpdateStatus();
+      notify(`已自动备份数据至 ${res.backupPath} 并拉起安装向导，请按向导完成升级。`);
+    } catch (error) {
+      notify(error);
+    } finally {
+      setBusy('');
+    }
+  }
+
+  async function handleRollback(installerPath: string, restoreData = false) {
+    setBusy('rollback');
+    try {
+      const res = await window.nexus.updatesRollback({ installerPath, restoreDataBackup: restoreData });
+      await loadUpdateStatus();
+      notify(`已校验回滚安装包并拉起旧版本安装向导${res.restoredDataFrom ? '（已恢复升级前数据快照）' : ''}。`);
     } catch (error) {
       notify(error);
     } finally {
@@ -654,12 +714,12 @@ export function SettingsPage() {
         <div className="settings-group">
           <div className="setting-row">
             <div>
-              <strong>软件更新</strong>
-              <small>{updateCheck?.remoteStatus || '远程自动更新渠道尚未配置，当前仅支持本地版本管理与手动升级。'}</small>
+              <strong>软件更新（GitHub Releases）</strong>
+              <small>{updateCheck?.remoteStatus || '已接入官方 GitHub Releases（JQBuilds/AgentNexus），支持在线检查、双哈希校验、升级前备份与回滚。'}</small>
             </div>
             <div className="setting-actions">
-              <button type="button" className="secondary-button" onClick={() => void checkLocalUpdates()}>
-                <RefreshCw size={14}/>检查本地发布
+              <button type="button" className="primary-button" disabled={busy === 'check-updates'} onClick={() => void runUpdatesCheck(true)}>
+                <RefreshCw size={14}/>{busy === 'check-updates' ? '检查中…' : '检查在线更新'}
               </button>
               <button type="button" className="secondary-button" disabled={busy === 'verify-installer'} onClick={() => void handlePickInstaller()}>
                 <ShieldCheck size={14}/>选择本地安装包
@@ -667,50 +727,124 @@ export function SettingsPage() {
             </div>
           </div>
 
-          {updateCheck && <div className="setting-block">
+          <div className="setting-row">
+            <div>
+              <strong>启动时只读检查新版本</strong>
+              <small>仅只读查询 GitHub Releases 版本元数据；绝不自动下载或未经确认静默安装</small>
+            </div>
+            <label className="toggle-switch">
+              <input type="checkbox" checked={Boolean(preferences.autoCheckUpdates)} onChange={(e) => void updatePreferences({ autoCheckUpdates: e.target.checked })}/>
+              <span>{preferences.autoCheckUpdates ? '已开启' : '已关闭'}</span>
+            </label>
+          </div>
+
+          {updateTx?.status === 'failed' && <div className="inline-callout warn" role="alert">
+            <AlertTriangle size={16}/>
+            <div>
+              <strong>检测到上次升级未正常完成（v{updateTx.fromVersion} → v{updateTx.toVersion}）</strong>
+              <p>{updateTx.failureReason || '升级过程中断或启动检查异常。'}</p>
+              {updateTx.dataBackupPath && <p>升级前自动备份位置：<code>{updateTx.dataBackupPath}</code></p>}
+              {updateTx.dataBackupPath && (
+                <label className="toggle-switch">
+                  <input type="checkbox" checked={restoreDbOnRollback} onChange={(e) => setRestoreDbOnRollback(e.target.checked)}/>
+                  <span>同时恢复升级前备份的 SQLite 数据库与配置文件</span>
+                </label>
+              )}
+              {updateTx.rollbackInstallerPath && (
+                <div className="setting-actions">
+                  <button type="button" className="primary-button" disabled={busy === 'rollback'} onClick={() => void handleRollback(updateTx.rollbackInstallerPath!, restoreDbOnRollback)}>
+                    <RotateCcw size={14}/>一键回滚至 v{updateTx.fromVersion}
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>}
+
+          <div className="setting-block">
             <div className="setting-subrow">
-              <span>远程更新渠道</span>
-              <span className="tag">尚未配置（不伪造在线检查）</span>
+              <span>官方远程更新源（HTTPS 锁定）</span>
+              <button type="button" className="text-button" onClick={() => void window.nexus.openExternalRelease(updateCheck?.repoUrl ? `${updateCheck.repoUrl}/releases` : undefined).catch(notify)}>
+                <code>{updateCheck?.repo || 'JQBuilds/AgentNexus'}</code> <ExternalLink size={12}/>
+              </button>
             </div>
             <div className="setting-subrow">
-              <span>本地发布目录</span>
-              <code>{updateCheck.releasesDir}</code>
+              <span>本地发布归档与回滚目录</span>
+              <code>{updateCheck?.releasesDir || paths?.releases || 'D:\\AgentNexus\\releases'}</code>
             </div>
-            {updateCheck.localReleases.length > 0 ? (
+
+            {updateCheck?.onlineError && <p className="field-help" style={{ color: 'var(--warning)' }}>在线检查提示：{updateCheck.onlineError}</p>}
+
+            {updateCheck?.remoteLatest && <div className="remote-release-box">
+              <div className="setting-block-head">
+                <span>
+                  <strong>GitHub 最新正式版：v{updateCheck.remoteLatest.version}</strong>
+                  {' · '}{formatBytes(updateCheck.remoteLatest.size)}
+                  {updateCheck.remoteLatest.publishedAt ? ` · ${isoTime(updateCheck.remoteLatest.publishedAt)}` : ''}
+                </span>
+                <div className="setting-actions">
+                  {updateCheck.remoteLatest.hasSha256Sums && <span className="tag">SHA-256 清单</span>}
+                  {updateCheck.remoteLatest.hasLatestYml && <span className="tag">latest.yml (SHA-512)</span>}
+                  {updateCheck.remoteLatest.isNewer ? (
+                    <button type="button" className="primary-button" disabled={busy === 'download-update'} onClick={() => void handleDownloadRemote()}>
+                      <Download size={14}/>{busy === 'download-update' ? '下载校验中…' : `下载并校验 v${updateCheck.remoteLatest.version}`}
+                    </button>
+                  ) : <span className="tag">已是最新版本</span>}
+                </div>
+              </div>
+              {dlProgress && <div className="update-progress" role="progressbar" aria-valuenow={dlProgress.percent ?? 0}>
+                <div className="update-progress-bar" style={{ width: `${dlProgress.percent ?? 15}%` }}/>
+                <small>{dlProgress.percent != null ? `${dlProgress.percent}%` : '下载中'} · {formatBytes(dlProgress.transferred)} / {formatBytes(dlProgress.total)}</small>
+              </div>}
+            </div>}
+
+            {updateCheck && updateCheck.localReleases.length > 0 ? (
               <div className="release-list">
                 {updateCheck.localReleases.map((rel) => (
                   <div className="setting-subrow" key={rel.installerPath}>
                     <span>
                       <strong>v{rel.version}</strong> · {rel.installerName} ({formatBytes(rel.size)})
-                      {rel.isNewer ? ' · 可升级' : ' · 当前或历史版本'}
+                      {rel.isNewer ? ' · 本地可升级' : rel.isCurrent ? ' · 当前已安装版本' : ' · 历史归档版本'}
                     </span>
-                    <button type="button" className="text-button" onClick={() => void handlePickInstaller(rel.installerPath)}>校验 SHA-256</button>
+                    <div className="setting-actions">
+                      <button type="button" className="text-button" onClick={() => void handlePickInstaller(rel.installerPath)}>校验并查看</button>
+                      {rel.canRollback && (
+                        <button type="button" className="text-button" disabled={busy === 'rollback'} onClick={() => void handleRollback(rel.installerPath, false)}>
+                          <RotateCcw size={12}/>回滚至此版本
+                        </button>
+                      )}
+                    </div>
                   </div>
                 ))}
               </div>
             ) : <p className="field-help">本地发布目录中暂未发现安装包。</p>}
-          </div>}
+          </div>
 
           {verifiedInstaller && <div className="inline-callout">
             <CheckCircle2 size={16}/>
             <div>
-              <strong>安装包完整性校验结果：{verifiedInstaller.fileName}</strong>
-              <p>大小：{formatBytes(verifiedInstaller.size)} · 检测版本：{verifiedInstaller.detectedVersion ? `v${verifiedInstaller.detectedVersion}` : '未知'}</p>
-              <p>SHA-256：<code>{verifiedInstaller.sha256}</code></p>
-              <p>
-                校验清单：{verifiedInstaller.checksumFileFound
-                  ? (verifiedInstaller.checksumMatched ? '与 SHA256SUMS.txt 完全一致' : '校验不匹配！已禁止直接启动')
-                  : '同目录未找到 SHA256SUMS.txt，请人工核对摘要'}
-              </p>
+              <strong>安装包安全与兼容性报告：{verifiedInstaller.fileName}</strong>
+              <p>大小：{formatBytes(verifiedInstaller.size)} · 检测版本：{verifiedInstaller.detectedVersion ? `v${verifiedInstaller.detectedVersion}` : '未知'} · 来源：{verifiedInstaller.source === 'github' ? 'GitHub Releases 官方源' : '本地文件'}</p>
+              <p>SHA-256：<code>{verifiedInstaller.sha256}</code>（{verifiedInstaller.checksumFileFound ? (verifiedInstaller.checksumMatched ? '与 SHA256SUMS.txt 完全一致' : '不匹配！已拦截') : '未提供清单，请人工核对'}）</p>
+              {verifiedInstaller.expectedSha512 && (
+                <p>SHA-512 (latest.yml)：<code>{verifiedInstaller.sha512?.slice(0, 28)}…</code>（{verifiedInstaller.sha512Matched ? '与 latest.yml 完全一致' : '不匹配！已拦截'}）</p>
+              )}
+              {verifiedInstaller.dbCompatibility && (
+                <p>数据库兼容性预检：{verifiedInstaller.dbCompatibility.compatible ? `通过（${verifiedInstaller.dbCompatibility.reason}）` : `未通过（${verifiedInstaller.dbCompatibility.reason}）`}</p>
+              )}
               <p className="field-help">{verifiedInstaller.signatureNote}</p>
               <div className="setting-actions">
                 <button
                   type="button"
                   className="primary-button"
-                  disabled={verifiedInstaller.checksumFileFound && verifiedInstaller.checksumMatched === false}
-                  onClick={() => void window.nexus.updatesLaunchInstaller(verifiedInstaller.path).then(() => notify('已拉起本地安装程序，请按向导完成升级。')).catch(notify)}
+                  disabled={
+                    busy === 'apply-update' ||
+                    (verifiedInstaller.checksumFileFound && verifiedInstaller.checksumMatched === false) ||
+                    (Boolean(verifiedInstaller.expectedSha512) && verifiedInstaller.sha512Matched === false) ||
+                    (verifiedInstaller.dbCompatibility ? !verifiedInstaller.dbCompatibility.compatible : false)
+                  }
+                  onClick={() => void handleAuthorizedUpgrade()}
                 >
-                  手动启动安装程序
+                  {busy === 'apply-update' ? '正在备份并启动…' : '自动备份数据库并启动安装向导'}
                 </button>
                 <button type="button" className="secondary-button" onClick={() => setVerifiedInstaller(null)}>关闭</button>
               </div>

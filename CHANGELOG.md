@@ -3,6 +3,17 @@
 All notable changes to Agent Nexus are documented in this file.
 Versioning follows [Semantic Versioning](https://semver.org/).
 
+## [0.1.1] - 2026-12-01
+
+### Added
+- **Official GitHub Releases Remote Update Channel (`JQBuilds/AgentNexus`)**: Configured `electron-builder` GitHub Releases metadata (`latest.yml` SHA-512) alongside `SHA256SUMS.txt` and added controlled publishing script (`scripts/publish-github-release.ps1`) with pre-upload secret scanning.
+- **5-Layer Verified Update & Rollback Architecture**:
+  1. Strict HTTPS host & repository prefix allowlisting (`api.github.com` / `github.com/JQBuilds/AgentNexus`).
+  2. Dual cryptographic integrity verification (SHA-256 `SHA256SUMS.txt` + SHA-512 & byte size `latest.yml`) plus real Windows `Get-AuthenticodeSignature` inspection before allowing user-confirmed install.
+  3. Three-step user-authorized workflow (Check -> Download & Verify -> Backup & Launch Installer; zero silent background installs).
+  4. SQLite `PRAGMA user_version` database compatibility gate (`/system/db-compatibility`) verifying integrity and schema range before upgrade.
+  5. Automatic pre-update SQLite online backup (`D:\AgentNexus\backups\pre-update-*`), `update-transaction.json` startup health guard, and one-click historical version rollback from `D:\AgentNexus\releases`.
+
 ## [0.1.0] - 2026-12-01
 
 ### Added

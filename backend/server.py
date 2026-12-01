@@ -39,7 +39,8 @@ RELEASES = PATHS.releases
 SKILLS = PATHS.skills
 TOKEN = os.environ["NEXUS_LOCAL_TOKEN"]
 MOCK = os.environ.get("NEXUS_MOCK") == "1"
-APP_VERSION = os.environ.get("NEXUS_APP_VERSION", "0.1.0")
+APP_VERSION = os.environ.get("NEXUS_APP_VERSION", "0.1.1")
+DB_SCHEMA_VERSION = 1
 
 TERMINAL = {"completed", "failed", "cancelled"}
 REASONING_KINDS = {"planner", "executor", "reviewer"}
@@ -47,6 +48,10 @@ db = sqlite3.connect(DATA / "nexus.sqlite3")
 db.execute("PRAGMA journal_mode=WAL")
 db.execute("CREATE TABLE IF NOT EXISTS runs (id TEXT PRIMARY KEY, started REAL, record TEXT)")
 db.execute("CREATE TABLE IF NOT EXISTS preferences (name TEXT PRIMARY KEY, value TEXT)")
+_cur_schema = db.execute("PRAGMA user_version").fetchone()[0]
+if _cur_schema == 0:
+    db.execute(f"PRAGMA user_version = {DB_SCHEMA_VERSION}")
+    db.commit()
 registry = Registry(db, DATA, MOCK)
 collaboration = Collaboration(db, MOCK, LOGS)
 runs: dict[str, dict] = {}
@@ -196,7 +201,51 @@ async def events(ws: WebSocket):
 
 @app.get("/health")
 async def health():
-    return {"ok": True, "pid": os.getpid(), "version": APP_VERSION, "mock": MOCK}
+    cur_schema = db.execute("PRAGMA user_version").fetchone()[0]
+    return {"ok": True, "pid": os.getpid(), "version": APP_VERSION, "db_schema": int(cur_schema), "mock": MOCK}
+
+
+@app.get("/system/db-compatibility")
+async def db_compatibility(min_schema: int = 1, target_schema: int = 1):
+    cur_schema = int(db.execute("PRAGMA user_version").fetchone()[0])
+    integrity_row = db.execute("PRAGMA integrity_check").fetchone()
+    integrity_ok = bool(integrity_row and integrity_row[0] == "ok")
+    effective_cur = DB_SCHEMA_VERSION if cur_schema == 0 else cur_schema
+    if not integrity_ok:
+        return {
+            "compatible": False,
+            "integrity_ok": False,
+            "current_schema": effective_cur,
+            "min_schema": min_schema,
+            "target_schema": target_schema,
+            "reason": "当前 SQLite 数据库完整性检查未通过，已阻断升级以保护现场数据。",
+        }
+    if effective_cur < min_schema:
+        return {
+            "compatible": False,
+            "integrity_ok": True,
+            "current_schema": effective_cur,
+            "min_schema": min_schema,
+            "target_schema": target_schema,
+            "reason": f"当前数据库结构版本（v{effective_cur}）低于目标版本最低兼容要求（v{min_schema}）。",
+        }
+    if effective_cur > target_schema:
+        return {
+            "compatible": False,
+            "integrity_ok": True,
+            "current_schema": effective_cur,
+            "min_schema": min_schema,
+            "target_schema": target_schema,
+            "reason": f"当前数据库结构版本（v{effective_cur}）高于目标安装包支持版本（v{target_schema}），直接降级可能导致不兼容。",
+        }
+    return {
+        "compatible": True,
+        "integrity_ok": True,
+        "current_schema": effective_cur,
+        "min_schema": min_schema,
+        "target_schema": target_schema,
+        "reason": f"数据库完整性正常（schema v{effective_cur} → v{target_schema} 兼容）。",
+    }
 
 
 @app.get("/collaboration")
