@@ -1,21 +1,59 @@
 # Agent Nexus
 
-Agent Nexus 是 Windows 上独立运行的聊天优先 Agent 桌面工作台。默认通过本机官方 Codex App Server 和已登录的 ChatGPT 运行，首次执行使用只读。DeepSeek Harness、Claude 和 Antigravity 可在 Agent 管理录入对应的官方 API Key。密钥由 Windows DPAPI 加密，付费接口在每次运行首次调用前要求确认。
+Agent Nexus 是 Windows 上独立运行的本地多 Agent 协作观察与桌面工作台，长期坚持 **Antigravity-led, Codex-executed, Agent Nexus-observed** 协作模式。
 
-在 PowerShell 运行：
+## 正式版安装、升级与卸载（Windows x64）
+
+- **正式安装包目录**：`D:\AgentNexus\releases\v0.1.0\AgentNexus-Setup-0.1.0-x64.exe`（附 `SHA256SUMS.txt`、`RELEASE_NOTES.md`、`INSTALL.md`、`KNOWN_ISSUES.md`）
+- **默认正式安装位置**：`D:\Program Files\Agent Nexus`（支持安装向导自定义路径，自包含 Electron 前端与 PyInstaller Python 后端，安装后无需手动运行 `npm` / `pip` / PowerShell）
+- **启动方式**：桌面快捷方式、开始菜单「Agent Nexus」，或直接双击 `D:\Program Files\Agent Nexus\AgentNexus.exe`
+- **覆盖升级**：直接运行新版 `AgentNexus-Setup-<version>-x64.exe` 覆盖安装，默认保留全部数据与协作历史。
+- **卸载**：通过 Windows「设置 → 应用」或安装目录卸载程序移除，仅删除应用程序文件、快捷方式及自身注册项，**默认完整保留** `D:\AgentNexus` 与 `D:\Codex_skills`。
+
+## 统一 D 盘目录结构
+
+| 用途 | 路径 |
+| --- | --- |
+| 项目总目录 | `D:\AgentNexus` |
+| 开发源码 | `D:\AgentNexus\source\AgentNexus` |
+| 原 Antigravity-Codex MCP | `D:\AgentNexus\source\antigravity-codex-mcp` |
+| 正式安装包与版本管理 | `D:\AgentNexus\releases` |
+| 应用数据库与配置 | `D:\AgentNexus\data` |
+| 开发与科研工作区 | `D:\AgentNexus\workspace` |
+| 工作产物与报告 | `D:\AgentNexus\output` |
+| 日志、遥测与协作事件 | `D:\AgentNexus\logs` |
+| 配置与数据备份 | `D:\AgentNexus\backups` |
+| 临时文件与测试产物 | `D:\AgentNexus\temp` |
+| 正式软件安装目录 | `D:\Program Files\Agent Nexus` |
+| 既有 Codex Skills（保持不变） | `D:\Codex_skills` |
+
+## 开发环境运行与打包构建
+
+在 PowerShell 运行开发版：
 
 ```powershell
-& "D:\AI_Tools\AgentNexus\Start-AgentNexus.ps1"
+& "D:\AgentNexus\source\AgentNexus\Start-AgentNexus.ps1"
 ```
 
-项目机器使用 D 盘现有 Python 3.12 和 Node.js。切换 Python 可在当前 PowerShell 设置 `NEXUS_PYTHON`；新 Python 环境需要按 `backend/requirements.txt` 安装依赖。修改前端源码后给脚本加 `-Build`。本地构建和依赖均在项目目录或 D 盘运行数据目录。
+构建正式 Windows x64 安装包（自包含 PyInstaller 后端 + NSIS 安装包 + 发布清单）：
 
-Ctrl+N 新建会话，Ctrl+B 切换侧栏，Ctrl+Enter 发送。工作流页面可编辑、保存、导入和导出当前画布，随后在聊天底部选择「自定义工作流」执行，也可使用「自动编排」。写入指定目录时每次需要批准。Codex 运行时需要额外权限的请求由桥接器拒绝，打开本机 Codex 客户端可单独处理这些请求。
+```powershell
+& "D:\AgentNexus\source\AgentNexus\scripts\build-release.ps1"
+```
 
-本机已安装的可选运行时位于 `D:/AI_Data/AgentNexus/providers`。迁移或重装时，DeepSeek Harness 使用 `@deepseek-ai/dsh@0.2.2-rc.5` 安装到 `providers/deepseek` 前缀，Google Antigravity 使用 `pip --target .../providers/antigravity` 安装 `google-antigravity==0.1.24`。Claude 使用 HTTPS 连接，无独立 CLI 要求。Codex 使用支持命名权限档案的官方 CLI。
+隔离冒烟测试（零模型调用，隔离在 `D:\AgentNexus\temp\smoke-*`）：
 
-`node .\node_modules\electron\cli.js . --phase2-smoke` 使用隔离的 Mock Agent 验证串行交接、审批、取消和实时画布。Codex 无推理握手检查见 `backend/tests/probe_codex.py`。
+```powershell
+.\node_modules\electron\dist\electron.exe . --observation-smoke
+.\node_modules\electron\dist\electron.exe . --phase5-smoke
+```
 
-[产品需求](docs/PRD.md) · [界面规范](docs/UI_DESIGN.md) · [架构](docs/ARCHITECTURE.md) · [路线](docs/ROADMAP.md)
+## 快捷键与安全说明
+
+- `Ctrl+N` 回到协作首页，`Ctrl+B` 折叠侧栏，`Ctrl+,` 打开设置，`Alt+←/→` 后退/前进，`Ctrl+Enter` 发送高级任务。
+- 外部 Agent（Antigravity、Codex CLI、DeepSeek Harness、Claude API）保持独立官方安装与认证，不打包进安装程序；付费 API Key 使用 Windows DPAPI 加密存储在 `D:\AgentNexus\data\agent-credentials.dpapi`。
+- 本机可选运行时位于 `D:\AgentNexus\data\providers`。
+
+[产品需求](docs/PRD.md) · [界面规范](docs/UI_DESIGN.md) · [架构](docs/ARCHITECTURE.md) · [路线](docs/ROADMAP.md) · [变更日志](CHANGELOG.md)
 
 上游 `antigravity-codex-mcp` 为 MIT 项目，版权与授权见 [LICENSE](LICENSE)。
