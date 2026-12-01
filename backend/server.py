@@ -7,8 +7,10 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import socket
 import sqlite3
+import sys
 import time
 import uuid
 
@@ -22,19 +24,22 @@ from collaboration import Collaboration
 from agent_registry import AgentId, Profile, Registry
 from handoff import ExecutionResult, Review, TaskPlan, compact_context, downstream_executors, public_json, scoped_path, validated_plan
 from orchestration import build_graph
+from paths import AppPaths, app_resource_root
 from workspace_tools import ACTIVE as ACTIVE_WORKSPACE_TOOLS
 from models import Request, Step, Workflow, plan
 
-DATA = Path(os.environ["NEXUS_DATA"]).resolve()
-WORK = Path(os.environ["NEXUS_WORKSPACE"]).resolve()
-OUTPUT = Path(os.environ["NEXUS_OUTPUT"]).resolve()
-TEMP = Path(os.environ["NEXUS_TEMP"]).resolve()
-SKILLS = Path("D:/Codex_skills").resolve()
+PATHS = AppPaths.from_env()
+DATA = PATHS.data
+WORK = PATHS.workspace
+OUTPUT = PATHS.output
+LOGS = PATHS.logs
+BACKUPS = PATHS.backups
+TEMP = PATHS.temp
+RELEASES = PATHS.releases
+SKILLS = PATHS.skills
 TOKEN = os.environ["NEXUS_LOCAL_TOKEN"]
 MOCK = os.environ.get("NEXUS_MOCK") == "1"
-
-for path in (DATA, WORK, OUTPUT, TEMP):
-    path.mkdir(parents=True, exist_ok=True)
+APP_VERSION = os.environ.get("NEXUS_APP_VERSION", "0.1.0")
 
 TERMINAL = {"completed", "failed", "cancelled"}
 REASONING_KINDS = {"planner", "executor", "reviewer"}
@@ -43,7 +48,7 @@ db.execute("PRAGMA journal_mode=WAL")
 db.execute("CREATE TABLE IF NOT EXISTS runs (id TEXT PRIMARY KEY, started REAL, record TEXT)")
 db.execute("CREATE TABLE IF NOT EXISTS preferences (name TEXT PRIMARY KEY, value TEXT)")
 registry = Registry(db, DATA, MOCK)
-collaboration = Collaboration(db, MOCK)
+collaboration = Collaboration(db, MOCK, LOGS)
 runs: dict[str, dict] = {}
 workers: dict[str, asyncio.Task] = {}
 runtime: dict[str, dict] = {}
@@ -189,9 +194,19 @@ async def events(ws: WebSocket):
         await asyncio.gather(*tasks, return_exceptions=True)
 
 
+@app.get("/health")
+async def health():
+    return {"ok": True, "pid": os.getpid(), "version": APP_VERSION, "mock": MOCK}
+
+
 @app.get("/collaboration")
 async def collaboration_history(session: str = "", after: int = 0, before: int = 0, limit: int = 100):
     return collaboration.query(session[:160], max(0, after), max(0, before), min(200, max(1, limit)))
+
+
+@app.get("/collaboration/recent")
+async def collaboration_recent(after: int = 0, limit: int = 50):
+    return collaboration.recent(max(0, after), min(200, max(1, limit)))
 
 
 @app.get("/observation/status")
@@ -202,7 +217,289 @@ async def observation_status():
 @app.get("/state")
 async def state():
     return {"runs": [public(run) for run in sorted(runs.values(), key=lambda r: r["started"], reverse=True)[:100]],
-            "workspace": str(WORK), "output": str(OUTPUT), "mock": MOCK}
+            "workspace": str(WORK), "output": str(OUTPUT), "paths": PATHS.as_dict(), "version": APP_VERSION, "mock": MOCK}
+
+
+def _dir_size(target: Path, max_files: int = 5000) -> int:
+    total = 0
+    seen = 0
+    if not target.exists():
+        return 0
+    if target.is_file():
+        try:
+            return target.stat().st_size
+        except OSError:
+            return 0
+    for root_dir, _dirs, files in os.walk(target):
+        for fname in files:
+            seen += 1
+            if seen > max_files:
+                return total
+            try:
+                total += (Path(root_dir) / fname).stat().st_size
+            except OSError:
+                continue
+    return total
+
+
+def _list_temp_items():
+    items = []
+    if not TEMP.is_dir():
+        return items
+    for entry in sorted(TEMP.iterdir(), key=lambda p: p.name.lower()):
+        try:
+            resolved = entry.resolve()
+            if not resolved.is_relative_to(TEMP) or resolved == TEMP:
+                continue
+            stat = entry.stat()
+            size = _dir_size(entry, max_files=2000) if entry.is_dir() else stat.st_size
+            items.append({
+                "name": entry.name,
+                "is_dir": entry.is_dir(),
+                "size": size,
+                "modified": stat.st_mtime,
+            })
+        except OSError:
+            continue
+        if len(items) >= 200:
+            break
+    return items
+
+
+@app.get("/system/summary")
+async def system_summary():
+    session_count, event_count, last_event_at = db.execute(
+        "SELECT count(DISTINCT session), count(*), max(stamp) FROM collaboration_events"
+    ).fetchone()
+    run_count = db.execute("SELECT count(*) FROM runs").fetchone()[0]
+    db_path = DATA / "nexus.sqlite3"
+    db_size = 0
+    for suffix in ("", "-wal", "-shm"):
+        p = Path(str(db_path) + suffix)
+        if p.is_file():
+            try:
+                db_size += p.stat().st_size
+            except OSError:
+                pass
+    log_files = []
+    if LOGS.is_dir():
+        for item in sorted(LOGS.iterdir(), key=lambda p: p.name.lower()):
+            if item.is_file():
+                try:
+                    st = item.stat()
+                    log_files.append({"name": item.name, "size": st.st_size, "modified": st.st_mtime})
+                except OSError:
+                    continue
+    temp_items = _list_temp_items()
+    return {
+        "version": APP_VERSION,
+        "paths": PATHS.as_dict(),
+        "database": {
+            "path": str(db_path),
+            "size": db_size,
+            "session_count": int(session_count or 0),
+            "event_count": int(event_count or 0),
+            "run_count": int(run_count or 0),
+            "last_event_at": last_event_at,
+        },
+        "logs": log_files,
+        "temp": {
+            "count": len(temp_items),
+            "total_size": sum(i["size"] for i in temp_items),
+            "items": temp_items[:50],
+        },
+    }
+
+
+@app.post("/system/backup")
+async def system_backup(request: dict | None = None):
+    label = "manual"
+    if isinstance(request, dict) and isinstance(request.get("label"), str):
+        cleaned = re.sub(r"[^a-zA-Z0-9_-]", "", request["label"])[:24]
+        if cleaned:
+            label = cleaned
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    dest = BACKUPS / f"{label}-{stamp}"
+    dest.mkdir(parents=True, exist_ok=True)
+    db_dest = dest / "nexus.sqlite3"
+    # Safe SQLite online backup API (never corrupts WAL database)
+    backup_conn = sqlite3.connect(db_dest)
+    try:
+        db.backup(backup_conn)
+    finally:
+        backup_conn.close()
+    copied = ["nexus.sqlite3"]
+    for cfg_name in ("desktop.json", "paths.json"):
+        src = DATA / cfg_name
+        if src.is_file():
+            shutil.copy2(src, dest / cfg_name)
+            copied.append(cfg_name)
+    total_size = _dir_size(dest)
+    return {"ok": True, "path": str(dest), "files": copied, "size": total_size}
+
+
+@app.get("/system/history-export")
+async def system_history_export():
+    return collaboration.export_summary()
+
+
+@app.get("/system/temp-items")
+async def system_temp_items():
+    items = _list_temp_items()
+    return {"path": str(TEMP), "count": len(items), "total_size": sum(i["size"] for i in items), "items": items}
+
+
+@app.post("/system/clean-temp")
+async def system_clean_temp():
+    removed = []
+    skipped = []
+    for item in _list_temp_items():
+        target = (TEMP / item["name"]).resolve()
+        if not target.is_relative_to(TEMP) or target == TEMP:
+            continue
+        try:
+            if target.is_dir():
+                shutil.rmtree(target)
+            else:
+                target.unlink()
+            removed.append(item["name"])
+        except OSError:
+            skipped.append(item["name"])
+    return {"ok": True, "removed": removed, "skipped": skipped}
+
+
+def _safe_agent_export():
+    exported = []
+    for entry in registry.entries.values():
+        if entry.profile.id == "mock" or entry.profile.id.startswith("mock-"):
+            continue
+        p = entry.profile
+        # Deliberately omit executable paths & credentials from exported config
+        exported.append({
+            "id": p.id,
+            "name": p.name,
+            "provider": p.provider,
+            "protocol": p.protocol,
+            "default_role": p.default_role,
+            "enabled": p.enabled,
+            "model": p.model,
+            "effort": p.effort,
+            "permission": p.permission,
+        })
+    return exported
+
+
+@app.get("/config/export")
+async def export_backend_config():
+    wf_row = db.execute("SELECT value FROM preferences WHERE name='workflow'").fetchone()
+    workflow = json.loads(wf_row[0]) if wf_row else None
+    return {
+        "schema_version": 1,
+        "app_version": APP_VERSION,
+        "agents": _safe_agent_export(),
+        "workflow": workflow,
+        "observation": {
+            "mode": "readonly_jsonl",
+            "sources": [s["path"] for s in collaboration.status_summary()["sources"]],
+        },
+    }
+
+
+def _validate_backend_import(payload: dict):
+    if not isinstance(payload, dict):
+        raise ValueError("配置内容必须为 JSON 对象。")
+    if payload.get("schema_version") != 1:
+        raise ValueError("不支持的配置版本（仅支持 schema_version: 1）。")
+    forbidden_keys = {"api_key", "apikey", "token", "oauth_token", "cookie", "password", "secret", "credentials", "command", "script", "args"}
+    def scan_forbidden(obj, depth=0):
+        if depth > 8:
+            return
+        if isinstance(obj, dict):
+            for k, v in obj.items():
+                if str(k).lower() in forbidden_keys:
+                    raise ValueError(f"导入配置包含不允许导入的敏感或可执行字段：{k}")
+                scan_forbidden(v, depth + 1)
+        elif isinstance(obj, list):
+            for item in obj:
+                scan_forbidden(item, depth + 1)
+    scan_forbidden(payload)
+
+    diffs = []
+    validated_agents = []
+    raw_agents = payload.get("agents")
+    if raw_agents is not None:
+        if not isinstance(raw_agents, list) or len(raw_agents) > 24:
+            raise ValueError("agents 字段格式无效。")
+        for item in raw_agents:
+            if not isinstance(item, dict):
+                raise ValueError("Agent 配置项必须为对象。")
+            if item.get("executable"):
+                raise ValueError("出于安全限制，配置导入不允许设置或覆盖可执行文件路径。")
+            # Preserve existing executable path if profile already exists
+            existing = registry.entries.get(item.get("id", ""))
+            safe_data = {
+                "id": item.get("id"),
+                "name": item.get("name"),
+                "provider": item.get("provider"),
+                "protocol": item.get("protocol"),
+                "default_role": item.get("default_role", "executor"),
+                "enabled": item.get("enabled", True),
+                "executable": existing.profile.executable if existing else "",
+                "model": item.get("model"),
+                "effort": item.get("effort", "low"),
+                "permission": item.get("permission", "read-only"),
+            }
+            profile = Profile.model_validate(safe_data)
+            if not MOCK:
+                registry.validate_profile(profile)
+            validated_agents.append(profile)
+            if existing:
+                for field in ("name", "default_role", "enabled", "model", "effort", "permission"):
+                    old_v = getattr(existing.profile, field)
+                    new_v = getattr(profile, field)
+                    if old_v != new_v:
+                        diffs.append({"section": f"Agent · {profile.id}", "key": field, "current": old_v, "next": new_v})
+            else:
+                diffs.append({"section": f"Agent · {profile.id}", "key": "新增角色配置", "current": None, "next": profile.name})
+
+    validated_workflow = None
+    raw_workflow = payload.get("workflow")
+    if raw_workflow is not None:
+        wf = Workflow.model_validate(raw_workflow)
+        plan(wf)
+        validated_workflow = wf
+        wf_row = db.execute("SELECT value FROM preferences WHERE name='workflow'").fetchone()
+        current_name = json.loads(wf_row[0]).get("name") if wf_row else None
+        if current_name != wf.name or not wf_row:
+            diffs.append({"section": "工作流", "key": "workflow", "current": current_name or "默认工作流", "next": wf.name})
+
+    return validated_agents, validated_workflow, diffs
+
+
+@app.post("/config/validate-import")
+async def validate_backend_import_endpoint(payload: dict):
+    try:
+        _agents, _wf, diffs = _validate_backend_import(payload)
+        return {"valid": True, "diffs": diffs}
+    except (ValueError, ValidationError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/config/apply-import")
+async def apply_backend_import_endpoint(payload: dict):
+    if runtime:
+        raise HTTPException(status_code=409, detail="请等待当前任务结束再导入配置。")
+    try:
+        validated_agents, validated_workflow, diffs = _validate_backend_import(payload)
+    except (ValueError, ValidationError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    for profile in validated_agents:
+        if not MOCK:
+            await registry.save(profile)
+    if validated_workflow is not None:
+        db.execute("INSERT OR REPLACE INTO preferences VALUES ('workflow', ?)", (validated_workflow.model_dump_json(),))
+        db.commit()
+    return {"applied": True, "changes": len(diffs)}
 
 
 @app.get("/agents")
@@ -245,8 +542,9 @@ def checked_workspace(raw: str, *, grant=False) -> Path:
     path = Path(raw).resolve()
     if MOCK and path.is_dir() and path.is_relative_to(WORK):
         return path
+    app_dir = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parents[1]
     protected = (Path.home() / ".codex", Path.home() / ".gemini", SKILLS, DATA, TEMP,
-                 Path(__file__).resolve().parents[1], Path(os.environ["SystemRoot"]))
+                 app_dir, app_resource_root(), Path(os.environ["SystemRoot"]))
     if not path.is_dir() or path == Path(path.anchor) or any(
         path.is_relative_to(root) or root.is_relative_to(path) for root in protected
     ):

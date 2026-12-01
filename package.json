@@ -1,13 +1,17 @@
 {
   "name": "agent-nexus",
   "version": "0.1.0",
+  "description": "Agent Nexus — Multi-Agent Collaboration Observability & Desktop Client (Antigravity-led, Codex-executed, Agent Nexus-observed)",
+  "author": "Agent Nexus Contributors",
+  "license": "MIT",
   "private": true,
   "type": "module",
   "main": "desktop/main.cjs",
   "scripts": {
     "typecheck": "tsc --noEmit",
     "build": "vite build",
-    "start": "electron ."
+    "start": "electron .",
+    "dist:win": "electron-builder --win nsis --x64"
   },
   "dependencies": {
     "@xyflow/react": "^12.9.3",
@@ -22,7 +26,84 @@
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
     "electron": "45.5.0",
+    "electron-builder": "^26.18.0",
     "typescript": "~5.9.3",
     "vite": "^7.2.0"
+  },
+  "build": {
+    "appId": "local.agentnexus.desktop",
+    "productName": "Agent Nexus",
+    "copyright": "Copyright © 2026 Agent Nexus Contributors (MIT License)",
+    "directories": {
+      "output": "release-dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "dist/**/*",
+      "desktop/**/*",
+      "!desktop/smoke*.cjs",
+      "package.json",
+      "LICENSE",
+      "CHANGELOG.md"
+    ],
+    "extraResources": [
+      {
+        "from": "build/backend",
+        "to": "backend"
+      },
+      {
+        "from": "build/icon.ico",
+        "to": "build/icon.ico"
+      },
+      {
+        "from": "build/icon.png",
+        "to": "build/icon.png"
+      },
+      {
+        "from": "build/tray.ico",
+        "to": "build/tray.ico"
+      },
+      {
+        "from": "build/tray.png",
+        "to": "build/tray.png"
+      },
+      {
+        "from": "CHANGELOG.md",
+        "to": "CHANGELOG.md"
+      }
+    ],
+    "asar": true,
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "executableName": "AgentNexus",
+      "icon": "build/icon.ico",
+      "artifactName": "AgentNexus-Setup-${version}-x64.${ext}",
+      "signAndEditExecutable": true,
+      "requestedExecutionLevel": "asInvoker"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowElevation": true,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Agent Nexus",
+      "menuCategory": false,
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico",
+      "installerHeaderIcon": "build/icon.ico",
+      "uninstallDisplayName": "Agent Nexus ${version}",
+      "deleteAppDataOnUninstall": false,
+      "include": "build/installer.nsh",
+      "differentialPackage": false
+    }
   }
 }

@@ -127,7 +127,8 @@ class DeepSeekHarnessAdapter(Unconfigured):
                    TMP=str(scratch), TEMP=str(scratch), TMPDIR=str(scratch))
         if not probe and self.key:
             env["DEEPSEEK_API_KEY"] = self.key
-        patch = Path(__file__).with_name("deepseek-acp.yml")
+        from paths import app_resource_root
+        patch = app_resource_root() / "deepseek-acp.yml"
         proc = await asyncio.create_subprocess_exec(
             *command, "acp", "--patch", str(patch), cwd=str(cwd), env=env,
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,

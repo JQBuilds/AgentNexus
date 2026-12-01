@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
-import { Check, ChevronDown, Circle, Copy, Orbit } from 'lucide-react';
+import { Check, ChevronDown, Circle, Copy } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import type { Agent, AgentId, Effort, Permission, Status } from './types';
@@ -10,7 +10,19 @@ export const statusLabel: Record<Status, string> = {
 };
 export const connectionLabel = { connected: '已连接', unavailable: '不可用', unconfigured: '未配置', needs_auth: '待授权', disabled: '已停用', mock: 'Mock 测试' };
 export function Brand({ small = false }: { small?: boolean }) {
-  return <span className={small ? 'brand-mark small' : 'brand-mark'} aria-hidden="true"><Orbit strokeWidth={1.55}/></span>;
+  return <span className={small ? 'brand-mark small' : 'brand-mark'} aria-hidden="true">
+    <svg viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg">
+      <circle cx="16" cy="16" r="10.2" stroke="currentColor" strokeWidth="2.1" strokeOpacity="0.88"/>
+      <line x1="16" y1="16" x2="16" y2="5.8" stroke="currentColor" strokeWidth="1.8" strokeOpacity="0.72"/>
+      <line x1="16" y1="16" x2="24.8" y2="21.1" stroke="currentColor" strokeWidth="1.8" strokeOpacity="0.72"/>
+      <line x1="16" y1="16" x2="7.2" y2="21.1" stroke="currentColor" strokeWidth="1.8" strokeOpacity="0.72"/>
+      <circle cx="16" cy="5.8" r="2.8" fill="currentColor"/>
+      <circle cx="24.8" cy="21.1" r="2.5" fill="currentColor"/>
+      <circle cx="7.2" cy="21.1" r="2.5" fill="currentColor"/>
+      <circle cx="16" cy="16" r="3.4" fill="currentColor"/>
+      <circle cx="16" cy="16" r="1.35" fill="var(--surface, #FFFFFF)"/>
+    </svg>
+  </span>;
 }
 export function IconButton({ title, children, ...props }: ComponentProps<'button'> & { title: string }) {
   return <button type="button" className="icon-button" title={title} aria-label={title} {...props}>{children}</button>;

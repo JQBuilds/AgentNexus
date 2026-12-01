@@ -1,11 +1,12 @@
 param([switch]$Build)
 $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath $PSScriptRoot
-$env:npm_config_cache = 'D:\AI_Data\AgentNexus\npm-cache'
-$env:ELECTRON_CACHE = 'D:\AI_Data\AgentNexus\electron-cache'
+$env:NEXUS_ROOT = 'D:\AgentNexus'
+$env:npm_config_cache = 'D:\AgentNexus\data\npm-cache'
+$env:ELECTRON_CACHE = 'D:\AgentNexus\data\electron-cache'
 $env:electron_config_cache = $env:ELECTRON_CACHE
 $env:NODE_DISABLE_COMPILE_CACHE = "1"
-$env:TEMP = 'D:\AI_Temp\AgentNexus'
+$env:TEMP = 'D:\AgentNexus\temp'
 $env:TMP = $env:TEMP
 New-Item -ItemType Directory -Path $env:TEMP -Force | Out-Null
 if (!(Test-Path -LiteralPath 'node_modules/electron/dist/electron.exe')) {

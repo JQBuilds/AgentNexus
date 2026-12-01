@@ -1,13 +1,14 @@
 import { lazy, Suspense, useEffect, useRef, useState, type CSSProperties } from 'react';
 import {
-  Activity, AppWindow, ArrowLeft, ArrowRight, Boxes, ChartNoAxesColumnIncreasing, ChevronDown,
+  Activity, ArrowLeft, ArrowRight, Boxes, ChartNoAxesColumnIncreasing, ChevronDown,
   ChevronRight, ChevronsUpDown, CircleHelp, Copy, FileText, Folder, FolderOpen, GitBranch,
   History, Library, Menu, MessageCircle, Minus, Moon, PanelLeft, Plus, RefreshCw, Search,
   Settings, Square, Sun, X,
 } from 'lucide-react';
 import { Collaboration } from './collaboration';
 import { AgentsPage } from './agents';
-import { Chat, chooseWorkspace, ConfigForm, runTitle } from './chat';
+import { Chat, chooseWorkspace, runTitle } from './chat';
+import { SettingsPage } from './settings';
 import { loadAgents, notify, refreshObservation, updatePreferences, useApp, useConfiguration } from './state';
 import { Brand, Disclosure, IconButton, Markdown, PageHeading, SideSheet, StateBadge } from './ui';
 import type { ObservationStatus, Page, Run, StateResponse, Theme, Workflow } from './types';
@@ -30,12 +31,6 @@ const utilities = [
   { page: 'history', title: '独立任务运行记录', icon: History },
   { page: 'usage', title: '额度与用量', icon: ChartNoAxesColumnIncreasing },
   { page: 'settings', title: '设置', icon: Settings },
-] as const;
-
-const themes = [
-  { value: 'light', label: '浅色', icon: Sun },
-  { value: 'dark', label: '深色', icon: Moon },
-  { value: 'system', label: '跟随系统', icon: AppWindow },
 ] as const;
 
 const time = (stamp: number) => new Date(stamp * 1000).toLocaleString('zh-CN', {
@@ -62,7 +57,7 @@ function toggleSidebar() {
 
 export function App() {
   const {
-    preferences, page, online, mock, notice, conversation, navigate,
+    preferences, page, online, backendError, mock, notice, conversation, navigate, setSettingsTab,
     observationStatus, activeSessionId, selectSession,
   } = useApp();
   const [menu, setMenu] = useState(false);
@@ -71,6 +66,14 @@ export function App() {
   const [at, setAt] = useState(0);
   const [width, setWidth] = useState(() => Math.min(380, Math.max(220, Number(localStorage.getItem('nexus.sidebar.width')) || 280)));
   const titlebarRef = useRef<HTMLElement>(null);
+  const trailRef = useRef({ trail, at });
+  trailRef.current = { trail, at };
+
+  useEffect(() => {
+    if (preferences.sidebarWidth && preferences.sidebarWidth !== width) {
+      setWidth(Math.min(380, Math.max(220, preferences.sidebarWidth)));
+    }
+  }, [preferences.sidebarWidth]);
 
   useEffect(() => {
     if (trail[at] !== page) {
@@ -84,10 +87,11 @@ export function App() {
   }, [page]);
 
   function walk(delta: number) {
-    const index = at + delta;
-    if (index >= 0 && index < trail.length) {
+    const { trail: curTrail, at: curAt } = trailRef.current;
+    const index = curAt + delta;
+    if (index >= 0 && index < curTrail.length) {
       setAt(index);
-      navigate(trail[index]);
+      navigate(curTrail[index]);
     }
   }
 
@@ -103,16 +107,41 @@ export function App() {
       if (action === 'new') {
         selectSession('');
         navigate('observe');
-      } else {
+      } else if (action === 'sidebar') {
         toggleSidebar();
+      } else if (action === 'settings') {
+        navigate('settings');
+      } else if (action === 'back') {
+        walk(-1);
+      } else if (action === 'forward') {
+        walk(1);
       }
     });
-    window.nexus.preferences().then((prefs) => useApp.setState({ preferences: prefs })).catch(notify);
+    const releaseNav = window.nexus.onNavigate((target) => {
+      if (target.sessionId !== undefined) selectSession(target.sessionId);
+      if (target.conversation) useApp.setState({ conversation: target.conversation });
+      if (target.tab) setSettingsTab(target.tab);
+      if (target.page) navigate(target.page);
+    });
+    const releaseBackend = window.nexus.onBackendStatus((status) => {
+      useApp.setState({ online: status.online, backendError: status.error || '' });
+    });
+
+    window.nexus.preferences().then((prefs) => {
+      useApp.setState({ preferences: prefs });
+      if (prefs.sidebarWidth) setWidth(prefs.sidebarWidth);
+      if (prefs.defaultHome && ['observe', 'live', 'projects'].includes(prefs.defaultHome) && useApp.getState().page === 'observe') {
+        navigate(prefs.defaultHome);
+      }
+    }).catch(notify);
     window.nexus.api<StateResponse>('state').then((data) => {
-      useApp.setState({ mock: data.mock, workspace: data.workspace, output: data.output, online: true });
+      useApp.setState({ mock: data.mock, workspace: data.workspace, output: data.output, online: true, backendError: '' });
       data.runs.forEach(useApp.getState().updateRun);
       if (data.mock) useConfiguration.getState().patch({ agent: 'mock', model: null });
-    }).catch(notify);
+    }).catch((err) => {
+      useApp.setState({ online: false, backendError: err instanceof Error ? err.message : String(err) });
+      notify(err);
+    });
     window.nexus.api<{ workflow: Workflow | null }>('workflow').then(({ workflow }) => {
       if (workflow) useApp.setState({ workflow });
     }).catch(notify);
@@ -123,6 +152,8 @@ export function App() {
       window.clearInterval(timer);
       releaseEvents();
       releaseKeys();
+      releaseNav();
+      releaseBackend();
     };
   }, []);
 
@@ -137,6 +168,11 @@ export function App() {
     query.addEventListener('change', apply);
     return () => query.removeEventListener('change', apply);
   }, [preferences.theme]);
+
+  useEffect(() => {
+    document.documentElement.dataset.fontSize = preferences.fontSize || 'default';
+    document.documentElement.dataset.density = preferences.density || 'comfortable';
+  }, [preferences.fontSize, preferences.density]);
 
   useEffect(() => {
     if (!notice) return;
@@ -237,8 +273,16 @@ export function App() {
       {preferences.sidebar && <Sidebar resize={(next) => {
         setWidth(next);
         localStorage.setItem('nexus.sidebar.width', String(next));
-      }}/>}
+      }} commitResize={(next) => { void updatePreferences({ sidebarWidth: next }); }}/>}
       <main className="content">
+        {backendError && !online && <div className="backend-banner" role="alert">
+          <span>{backendError}</span>
+          <button type="button" className="secondary-button" onClick={async () => {
+            const res = await window.nexus.restartBackend();
+            useApp.setState({ online: res.online, backendError: res.error || '' });
+            if (res.online) void refreshObservation();
+          }}>重启本地后端</button>
+        </div>}
         {['observe', 'live', 'search'].includes(page) && <Collaboration key={page} graph={page === 'live'} search={page === 'search'}/>}
         {page === 'chat' && <Chat key={conversation}/>}
         {page === 'workflow' && <Suspense fallback={<p className="load-page">正在打开画布…</p>}><Workflows/></Suspense>}
@@ -332,7 +376,7 @@ function StatusPopover({
   </div>;
 }
 
-function Sidebar({ resize }: { resize: (value: number) => void }) {
+function Sidebar({ resize, commitResize }: { resize: (value: number) => void; commitResize: (value: number) => void }) {
   const { page, navigate, workspace, observedSessions, activeSessionId, selectSession } = useApp();
   const [menu, setMenu] = useState(false);
   const [recent, setRecent] = useState(true);
@@ -359,6 +403,11 @@ function Sidebar({ resize }: { resize: (value: number) => void }) {
       onPointerMove={(event) => {
         if (event.currentTarget.hasPointerCapture(event.pointerId)) {
           resize(Math.min(380, Math.max(220, event.clientX)));
+        }
+      }}
+      onPointerUp={(event) => {
+        if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+          commitResize(Math.min(380, Math.max(220, event.clientX)));
         }
       }}
     />
@@ -524,23 +573,5 @@ function UsagePage() {
       <div className="surface-row" key={i}><span className="row-main"><strong>{limit.window_minutes ? (limit.window_minutes / 60) + ' 小时窗口' : '额度窗口'}</strong>
         <small>{limit.resets_at ? '重置时间 · ' + time(limit.resets_at) : '重置时间未提供'}</small></span><strong>已用 {limit.used_percent}%</strong></div>
     )}</div>
-  </section>;
-}
-
-function SettingsPage() {
-  const { preferences } = useApp();
-  const { config, patch } = useConfiguration();
-  return <section className="ordinary-page">
-    <PageHeading title="设置" subtitle="调整桌面外观和默认任务选项。"/>
-    <section className="settings-card"><h2>外观</h2><div className="theme-grid">
-      {themes.map(({ value, label, icon: Icon }) => <button type="button" aria-pressed={preferences.theme === value} key={value}
-        onClick={() => updatePreferences({ ...preferences, theme: value })}><Icon size={16}/>{label}</button>)}
-    </div></section>
-    <section className="settings-card"><h2>默认任务选项</h2><ConfigForm config={config} patch={patch}/></section>
-    <section className="settings-card"><h2>快捷键</h2><dl className="shortcuts">
-      <div><dt>回到协作首页</dt><dd><kbd>Ctrl+N</kbd></dd></div>
-      <div><dt>折叠侧边栏</dt><dd><kbd>Ctrl+B</kbd></dd></div>
-      <div><dt>发送高级任务</dt><dd><kbd>Ctrl+Enter</kbd></dd></div>
-    </dl></section>
   </section>;
 }

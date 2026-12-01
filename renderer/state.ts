@@ -1,13 +1,41 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import type {
-  Agent, Configuration, ObservationSession, ObservationStatus, Page, Preferences, Run, Workflow,
+  Agent, Configuration, ObservationSession, ObservationStatus, Page, Preferences, PreferencesPatch, Run, SettingsTab, Workflow,
 } from './types';
 
 const defaults: Configuration = {
   agent: 'codex', model: null, effort: 'low', permission: 'read-only',
   max_calls: 3, max_seconds: 600, max_tokens: 12000, context_chars: 5000,
   max_reworks: 0, planner_agent: null, reviewer_agent: null,
+};
+
+export const defaultPreferences: Preferences = {
+  theme: 'system',
+  sidebar: true,
+  sidebarWidth: 280,
+  language: 'zh-CN',
+  startupBehavior: 'open',
+  defaultHome: 'observe',
+  closeAction: 'exit',
+  trayEnabled: true,
+  launchAtLogin: false,
+  fontSize: 'default',
+  density: 'comfortable',
+  rememberBounds: true,
+  notifications: {
+    enabled: true,
+    backgroundOnly: true,
+    privacyMode: true,
+    categories: {
+      codexCompleted: true,
+      codexFailed: true,
+      reviewSubmitted: true,
+      approvalRequired: true,
+      sessionCompleted: true,
+      updateAvailable: true,
+    },
+  },
 };
 
 export const initialWorkflow: Workflow = {
@@ -34,21 +62,52 @@ export const useConfiguration = create<{ config: Configuration; patch: (patch: P
 );
 
 type Store = {
-  page: Page; conversation: string; runs: Run[]; agents: Agent[]; agentProblem: boolean;
-  preferences: Preferences; workspace: string; output: string; mock: boolean; online: boolean;
-  workflow: Workflow; focusedRun: Run | null; notice: string;
-  observedSessions: ObservationSession[]; observationStatus: ObservationStatus | null;
+  page: Page;
+  settingsTab: SettingsTab;
+  conversation: string;
+  runs: Run[];
+  agents: Agent[];
+  agentProblem: boolean;
+  preferences: Preferences;
+  workspace: string;
+  output: string;
+  mock: boolean;
+  online: boolean;
+  backendError: string;
+  workflow: Workflow;
+  focusedRun: Run | null;
+  notice: string;
+  observedSessions: ObservationSession[];
+  observationStatus: ObservationStatus | null;
   activeSessionId: string;
-  updateRun: (run: Run) => void; navigate: (page: Page) => void; newChat: () => void;
+  updateRun: (run: Run) => void;
+  navigate: (page: Page) => void;
+  setSettingsTab: (tab: SettingsTab) => void;
+  newChat: () => void;
   selectSession: (sessionId: string) => void;
 };
+
 export const useApp = create<Store>((set) => ({
-  page: 'observe', conversation: crypto.randomUUID(), runs: [], agents: [], agentProblem: false,
-  preferences: { theme: 'system', sidebar: true }, workspace: '', output: '', mock: false, online: false,
-  workflow: initialWorkflow, focusedRun: null, notice: '',
-  observedSessions: [], observationStatus: null,
+  page: 'observe',
+  settingsTab: 'general',
+  conversation: crypto.randomUUID(),
+  runs: [],
+  agents: [],
+  agentProblem: false,
+  preferences: defaultPreferences,
+  workspace: '',
+  output: '',
+  mock: false,
+  online: false,
+  backendError: '',
+  workflow: initialWorkflow,
+  focusedRun: null,
+  notice: '',
+  observedSessions: [],
+  observationStatus: null,
   activeSessionId: typeof sessionStorage !== 'undefined' ? (sessionStorage.getItem('nexus.collaboration') || '') : '',
   navigate: (page) => set({ page, ...(page === 'workflow' ? { focusedRun: null } : {}) }),
+  setSettingsTab: (settingsTab) => set({ settingsTab }),
   newChat: () => set({ page: 'chat', conversation: crypto.randomUUID() }),
   selectSession: (sessionId) => {
     try {
@@ -71,6 +130,7 @@ export function notify(error: unknown) {
   const message = error instanceof Error ? error.message.split('Error: ').at(-1) : String(error);
   useApp.setState({ notice: message || '操作失败。' });
 }
+
 let observationInFlight = false;
 export async function refreshObservation() {
   if (!window.nexus || observationInFlight) return;
@@ -80,13 +140,14 @@ export async function refreshObservation() {
       window.nexus.api<ObservationSession[]>('collaboration', {}),
       window.nexus.api<ObservationStatus>('observationStatus'),
     ]);
-    useApp.setState({ observedSessions: sessions, observationStatus: status, online: true });
+    useApp.setState({ observedSessions: sessions, observationStatus: status, online: true, backendError: '' });
   } catch {
-    // Keep existing snapshot silently; backend state error is surfaced by startup call.
+    // Keep existing snapshot silently; backend state error is surfaced by startup/status events.
   } finally {
     observationInFlight = false;
   }
 }
+
 export async function loadAgents(refresh = false) {
   try {
     useApp.setState({ agents: await window.nexus.api<Agent[]>(refresh ? 'refreshAgents' : 'agents'), agentProblem: false });
@@ -97,10 +158,13 @@ export async function loadAgents(refresh = false) {
   }
 }
 
-export async function updatePreferences(next: Preferences) {
+export async function updatePreferences(patch: PreferencesPatch) {
   try {
-    useApp.setState({ preferences: await window.nexus.preferences(next) });
+    const updated = await window.nexus.preferences(patch);
+    useApp.setState({ preferences: updated });
+    return updated;
   } catch (error) {
     notify(error);
+    return null;
   }
 }

@@ -23,17 +23,28 @@ def sanitize(value, depth=0):
     return value
 
 class Collaboration:
-    def __init__(self, db, mock):
+    def __init__(self, db, mock, logs_dir: Path | None = None):
         self.db = db
         self.mock = bool(mock)
         if mock:
-            self.inputs = [Path(os.environ["NEXUS_TEMP"]) / "collaboration-fixture.jsonl"]
+            self.inputs = [
+                Path(os.environ["NEXUS_TEMP"]) / "collaboration-fixture.jsonl",
+                Path(os.environ.get("NEXUS_ROOT", os.environ["NEXUS_TEMP"])) / "collaboration-fixture.jsonl",
+            ]
         else:
+            primary_logs = logs_dir or Path(os.environ.get("NEXUS_LOGS", "D:/AgentNexus/logs"))
             candidates = [
-                Path("D:/AI_Logs/AgentNexus/collaboration.jsonl"),
-                Path("D:/AI_Logs/antigravity-codex-mcp/codex-mcp-telemetry.jsonl"),
+                primary_logs / "collaboration.jsonl",
+                primary_logs / "codex-mcp-telemetry.jsonl",
                 Path.home() / ".gemini" / "config" / "codex-mcp-telemetry.jsonl",
             ]
+            # Read-only legacy compatibility ONLY when legacy files already exist on disk
+            for legacy in (
+                Path("D:/AI_Logs/AgentNexus/collaboration.jsonl"),
+                Path("D:/AI_Logs/antigravity-codex-mcp/codex-mcp-telemetry.jsonl"),
+            ):
+                if legacy.is_file():
+                    candidates.append(legacy)
             seen = set()
             self.inputs = []
             for candidate in candidates:
@@ -179,4 +190,25 @@ class Collaboration:
             "codex_last_at": codex_last_at,
             "active_task": active_task,
             "codex_runtime": codex_runtime,
+        }
+
+    def recent(self, after_seq: int = 0, limit: int = 50):
+        rows = self.db.execute(
+            "SELECT seq, data FROM collaboration_events WHERE seq > ? ORDER BY seq ASC LIMIT ?",
+            (max(0, after_seq), min(200, max(1, limit))),
+        ).fetchall()
+        max_seq = self.db.execute("SELECT coalesce(max(seq), 0) FROM collaboration_events").fetchone()[0]
+        return {"max_seq": int(max_seq or 0), "events": [{"seq": seq, **json.loads(data)} for seq, data in rows]}
+
+    def export_summary(self):
+        sessions = self.db.execute(
+            "SELECT session, min(stamp), max(stamp), count(*) FROM collaboration_events GROUP BY session ORDER BY max(stamp) DESC LIMIT 200"
+        ).fetchall()
+        return {
+            "exported_at": datetime.now(timezone.utc).isoformat(),
+            "session_count": len(sessions),
+            "sessions": [
+                {"session_id": s, "first_event_at": first, "last_event_at": last, "event_count": int(cnt)}
+                for s, first, last, cnt in sessions
+            ],
         }

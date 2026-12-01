@@ -10,7 +10,9 @@ import sys
 import threading
 from typing import Awaitable, Callable, Protocol
 
-sys.path.insert(0, str(Path(__file__).parent / "vendor"))
+from paths import app_resource_root
+
+sys.path.insert(0, str(app_resource_root() / "vendor"))
 from codex_mcp import CodexAppServerClient
 
 Emit = Callable[[str, dict], None]

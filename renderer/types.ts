@@ -1,5 +1,6 @@
 export type Theme = 'light' | 'dark' | 'system';
 export type Page = 'observe' | 'live' | 'search' | 'chat' | 'workflow' | 'agents' | 'projects' | 'skills' | 'artifacts' | 'history' | 'usage' | 'settings';
+export type SettingsTab = 'general' | 'appearance' | 'storage' | 'agents-mcp' | 'notifications' | 'data-backup' | 'about';
 export type AgentId = string;
 export type Provider = 'codex' | 'deepseek' | 'claude' | 'antigravity';
 export type Mode = 'direct' | 'auto' | 'workflow';
@@ -45,8 +46,152 @@ export type Run = {
   graph?: Workflow; budget?: { calls: number; reworks: number; tokens: number | null; cost: number | null; usage_complete?: boolean };
 };
 export type Attachment = { name: string; text: string };
-export type Preferences = { theme: Theme; sidebar: boolean };
-export type StateResponse = { runs: Run[]; workspace: string; output: string; mock: boolean };
+export type NotificationCategories = {
+  codexCompleted: boolean;
+  codexFailed: boolean;
+  reviewSubmitted: boolean;
+  approvalRequired: boolean;
+  sessionCompleted: boolean;
+  updateAvailable: boolean;
+};
+export type NotificationPreferences = {
+  enabled: boolean;
+  backgroundOnly: boolean;
+  privacyMode: boolean;
+  categories: NotificationCategories;
+};
+export type Preferences = {
+  theme: Theme;
+  sidebar: boolean;
+  sidebarWidth: number;
+  language: 'zh-CN' | 'en-US';
+  startupBehavior: 'open' | 'minimized';
+  defaultHome: 'observe' | 'live' | 'projects';
+  closeAction: 'exit' | 'tray';
+  trayEnabled: boolean;
+  launchAtLogin: boolean;
+  fontSize: 'compact' | 'default' | 'comfortable';
+  density: 'compact' | 'comfortable';
+  rememberBounds: boolean;
+  notifications: NotificationPreferences;
+};
+export type PreferencesPatch = Partial<Omit<Preferences, 'notifications'>> & {
+  notifications?: Partial<Omit<NotificationPreferences, 'categories'>> & {
+    categories?: Partial<NotificationCategories>;
+  };
+  resetBounds?: boolean;
+};
+export type PathsConfig = {
+  root: string;
+  data: string;
+  workspace: string;
+  output: string;
+  logs: string;
+  backups: string;
+  temp: string;
+  releases: string;
+  skills: string;
+  isTest: boolean;
+};
+export type PathKey = 'workspace' | 'output' | 'data' | 'logs' | 'backups' | 'temp' | 'skills' | 'releases';
+export type AppInfo = {
+  name: string;
+  version: string;
+  buildDate: string;
+  gitCommit: string;
+  isPackaged: boolean;
+  installPath: string;
+  dataPath: string;
+  platform: string;
+  arch: string;
+  electronVersion: string;
+  signed: boolean;
+  signatureNote: string;
+  license: string;
+  thirdPartyComponents: { name: string; license: string; role: string }[];
+  releaseNotes: string;
+  backendOnline: boolean;
+  backendPid: number | null;
+  launchError: string;
+};
+export type SystemSummary = {
+  version: string;
+  paths: Record<string, string>;
+  database: {
+    path: string;
+    size: number;
+    session_count: number;
+    event_count: number;
+    run_count: number;
+    last_event_at: string | null;
+  };
+  logs: { name: string; size: number; modified: number }[];
+  temp: {
+    count: number;
+    total_size: number;
+    items: { name: string; is_dir: boolean; size: number; modified: number }[];
+  };
+};
+export type McpDiagnostics = {
+  configPath: string;
+  configExists: boolean;
+  configured: boolean;
+  servers: {
+    name: string;
+    scriptPath: string;
+    scriptExists: boolean;
+    collaborationFile: string;
+    telemetryFile: string;
+  }[];
+  error: string;
+  expectedCollaborationFile: string;
+};
+export type ConfigDiffItem = {
+  section: string;
+  key: string;
+  current: unknown;
+  next: unknown;
+};
+export type ConfigImportPreview = {
+  filePath: string;
+  valid: boolean;
+  diffs: ConfigDiffItem[];
+  appVersion: string;
+  exportedAt: string;
+  document: Record<string, unknown>;
+};
+export type LocalReleaseEntry = {
+  version: string;
+  tag: string;
+  installerName: string;
+  installerPath: string;
+  size: number;
+  hasChecksums: boolean;
+  hasNotes: boolean;
+  isNewer: boolean;
+};
+export type UpdateCheckResult = {
+  currentVersion: string;
+  remoteChannelConfigured: boolean;
+  remoteStatus: string;
+  releasesDir: string;
+  localReleases: LocalReleaseEntry[];
+  availableUpdate: LocalReleaseEntry | null;
+  checkedAt: string;
+};
+export type VerifiedInstaller = {
+  path: string;
+  fileName: string;
+  size: number;
+  detectedVersion: string | null;
+  sha256: string;
+  expectedSha256: string | null;
+  checksumFileFound: boolean;
+  checksumMatched: boolean | null;
+  signed: boolean;
+  signatureNote: string;
+};
+export type StateResponse = { runs: Run[]; workspace: string; output: string; mock: boolean; version?: string };
 export type ObservationSession = [string, string, number];
 export type ObservationEvent = {
   seq: number;
@@ -97,14 +242,38 @@ export type ObservationStatus = {
   active_task: ObservationActiveTask | null;
   codex_runtime: 'unknown' | 'available' | 'unavailable' | 'mock';
 };
-export type Action = 'collaboration' | 'observationStatus' | 'state' | 'agents' | 'usage' | 'workflow' | 'saveWorkflow' | 'runs' | 'skills' | 'artifacts' | 'preview' | 'cancel' | 'approval' | 'saveArtifact' | 'saveAgent' | 'refreshAgents' | 'agentUsage';
+export type Action =
+  | 'health' | 'collaboration' | 'observationStatus' | 'state' | 'agents' | 'usage'
+  | 'workflow' | 'saveWorkflow' | 'runs' | 'skills' | 'artifacts' | 'preview'
+  | 'cancel' | 'approval' | 'saveArtifact' | 'saveAgent' | 'refreshAgents' | 'agentUsage'
+  | 'systemSummary' | 'systemBackup' | 'historyExport' | 'tempItems' | 'cleanTemp' | 'configExport';
+
+export type NavigateTarget = { page?: Page; sessionId?: string; tab?: SettingsTab; conversation?: string };
 
 declare global {
   interface Window {
     nexus: {
       api: <T>(action: Action, payload?: unknown) => Promise<T>;
-      preferences: (next?: Preferences) => Promise<Preferences>;
-      window: (action: 'minimize' | 'maximize' | 'close') => Promise<void>;
+      preferences: (next?: PreferencesPatch) => Promise<Preferences>;
+      appInfo: () => Promise<AppInfo>;
+      restartBackend: () => Promise<{ online: boolean; error: string; pid: number | null }>;
+      pathsGet: () => Promise<PathsConfig>;
+      pathsOpen: (key: PathKey | 'root') => Promise<{ opened: string }>;
+      pathsPick: (key: PathKey) => Promise<string | null>;
+      pathsUpdate: (payload: { key: PathKey; value: string; confirmed?: boolean }) => Promise<{
+        updated: boolean; key: PathKey; path: string; restartRequired: boolean; backup?: { path: string } | null;
+      }>;
+      mcpDiagnostics: () => Promise<McpDiagnostics>;
+      testNotification: () => Promise<{ supported: boolean; shown: boolean }>;
+      configExport: (options?: { dryRun?: boolean }) => Promise<{ path?: string; schema_version?: number; document?: Record<string, unknown> } | null>;
+      configPickImport: () => Promise<ConfigImportPreview | null>;
+      configValidateImport: (doc: Record<string, unknown>) => Promise<{ valid: boolean; diffs: ConfigDiffItem[] }>;
+      configApplyImport: (doc: Record<string, unknown>) => Promise<{ applied: boolean; backupPath: string; changes: number; preferences: Preferences }>;
+      updatesCheck: () => Promise<UpdateCheckResult>;
+      updatesPickVerify: (directPath?: string) => Promise<VerifiedInstaller | null>;
+      updatesLaunchInstaller: (filePath: string) => Promise<{ launched: boolean; path: string }>;
+      historySaveExport: () => Promise<{ path: string; session_count: number } | null>;
+      window: (action: 'minimize' | 'maximize' | 'close' | 'quit') => Promise<void>;
       saveCredential: (id: string, key: string) => Promise<{ configured: boolean }>;
       pickAgentExecutable: (provider: Provider) => Promise<string | null>;
       pickWorkspace: () => Promise<string | null>;
@@ -112,7 +281,9 @@ declare global {
       workflowFile: (action: 'import' | 'export', workflow?: Workflow) => Promise<Workflow | string | null>;
       copy: (text: string) => Promise<void>;
       onRun: (listener: (run: Run) => void) => () => void;
-      onAction: (listener: (action: 'new' | 'sidebar') => void) => () => void;
+      onAction: (listener: (action: 'new' | 'sidebar' | 'settings' | 'back' | 'forward') => void) => () => void;
+      onNavigate: (listener: (target: NavigateTarget) => void) => () => void;
+      onBackendStatus: (listener: (status: { online: boolean; error: string; pid: number | null }) => void) => () => void;
     };
   }
 }

@@ -1,5 +1,8 @@
 node_modules/
 dist/
+release-dist/
+build/backend/
+.build-venv/
 __pycache__/
 *.py[cod]
 *.sqlite*

@@ -5,6 +5,7 @@ import asyncio
 import json
 import os
 from pathlib import Path
+import shutil
 import sys
 import uuid
 
@@ -201,8 +202,11 @@ class AntigravityAdapter(OfficialTextAdapter):
             env["ANTIGRAVITY_HARNESS_PATH"] = self.executable
         working = self.state_dir / "sandbox"
         working.mkdir(parents=True, exist_ok=True)
+        from paths import app_resource_root
+        worker_script = app_resource_root() / "antigravity_worker.py"
+        py_bin = sys.executable if not getattr(sys, "frozen", False) else (shutil.which("python") or "D:/Program Files/Python/python.exe")
         proc = await asyncio.create_subprocess_exec(
-            sys.executable, "-B", str(Path(__file__).with_name("antigravity_worker.py")),
+            py_bin, "-B", str(worker_script),
             cwd=working, env=env, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL, limit=1024*1024,
         )
