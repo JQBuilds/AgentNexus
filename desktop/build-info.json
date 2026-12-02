@@ -1,7 +1,7 @@
 {
-  "version": "0.1.2",
-  "buildDate": "2026-12-02T04:27:57Z",
-  "gitCommit": "c10d84e",
+  "version": "0.2.0",
+  "buildDate": "2026-12-02T07:15:41Z",
+  "gitCommit": "04fbc8f",
   "signed": false,
   "channel": "local"
 }
