@@ -3,6 +3,11 @@
 All notable changes to Agent Nexus are documented in this file.
 Versioning follows [Semantic Versioning](https://semver.org/).
 
+## [0.1.2] - 2026-12-01
+
+### Changed
+- Integrated the approved A·N Monogram across application and desktop brand icons.
+
 ## [0.1.1] - 2026-12-01
 
 ### Added

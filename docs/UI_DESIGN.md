@@ -10,7 +10,7 @@
 - **首页与协作观察流**：首页采用轨道图标与衬线标题水平并排并视觉垂直居中，中央观察入口仅提供真实可用操作（查看最近协作、实时工作流、查看项目、连接配置），不伪造发送输入框；无协作时明确显示等待 Antigravity 发起任务。协作消息页采用自然语言阅读流（去重卡片外框），以细左侧语义色线和轻量徽标区分规划/任务指令/执行报告/审查结论/返工，并按真实存在字段提供折叠的结构化明细（禁止私有思维链与伪造进度）。
 - **实时工作流与通信时序图**：支持 `关系图 | 时序图` 双视图切换与右侧节点事件检查器；时序图按真实出现的 Agent 动态分列，天然兼容未来扩展科研与多模型 Agent。
 - **分层真实状态展示**：顶栏状态胶囊点击展开 6 层真实状态（桌面应用、本地后端、MCP 事件采集、Codex 官方运行时、Antigravity 最近活动、当前执行任务），严禁以“本地运行”冒充所有 Agent 已连接。
-- **正式品牌图标与系统托盘**：使用独立设计的低饱和陶土橙（`#D97757` / `#B05638`）三节点轨道互联徽标，由 `scripts/generate-icons.py` 统一生成 `build/icon.ico`（16–256px）、`build/icon.png`（512px）、`build/tray.ico`、`build/tray.png`，并与 `renderer/ui.tsx` 的 `Brand` SVG 保持一致，覆盖安装包、EXE、快捷方式、任务栏、托盘与关于页面。
+- **正式品牌图标与系统托盘**：使用批准的 A·N Monogram 主图，深色笔画 `#1F1E1C`，陶土橙圆点 `#C96F4A`。`renderer/ui.tsx` 的 `Brand` SVG 使用主题前景色及陶土橙圆点。`scripts/generate-icons.py` 从 `docs/design/logo/master/agent-nexus-an-monogram-master-v1.jpg` 生成 `assets/brand/` 下的透明主图、明暗版本、多尺寸图标及托盘素材；深色背景版本使用 `#F2EFEA` 笔画及 `#D4805D` 圆点。`build/icon.ico`、`build/icon.png`、`build/icon-256.png`、`build/tray.ico`、`build/tray.png` 和 `build/tray-16.png` 用于桌面和安装包。
 - **Claude Desktop 风格 7 分类设置页**：采用左侧轻量导航栏（`212px`）+ 右侧克制分组列表（`max-width: 740px`），涵盖通用、外观（含紧凑/标准/舒适字体大小与消息密度令牌）、存储（支持校验、打开目录及修改数据路径前自动备份确认）、Agent 与 MCP、通知、数据与备份（配置导出/校验差异导入/SQLite 在线备份/测试残留清理）、关于与更新（诚实展示未签名状态与本地 SHA-256 升级校验）。快捷键覆盖 `Ctrl+N`、`Ctrl+B`、`Ctrl+,`、`Alt+←/→`、`Ctrl+Enter`、`Escape`。
 
 此节优先于下文历史视觉数值。
