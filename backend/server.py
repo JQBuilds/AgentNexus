@@ -25,6 +25,7 @@ from agent_registry import AgentId, Profile, Registry
 from handoff import ExecutionResult, Review, TaskPlan, compact_context, downstream_executors, public_json, scoped_path, validated_plan
 from orchestration import build_graph
 from paths import AppPaths, app_resource_root
+from remote_collector import discover_ssh_hosts, test_ssh_source, validate_ssh_source, validate_ssh_sources
 from workspace_tools import ACTIVE as ACTIVE_WORKSPACE_TOOLS
 from models import Request, Step, Workflow, plan
 
@@ -39,7 +40,7 @@ RELEASES = PATHS.releases
 SKILLS = PATHS.skills
 TOKEN = os.environ["NEXUS_LOCAL_TOKEN"]
 MOCK = os.environ.get("NEXUS_MOCK") == "1"
-APP_VERSION = os.environ.get("NEXUS_APP_VERSION", "0.1.1")
+APP_VERSION = os.environ.get("NEXUS_APP_VERSION", "0.2.0")
 DB_SCHEMA_VERSION = 1
 
 TERMINAL = {"completed", "failed", "cancelled"}
@@ -263,6 +264,37 @@ async def observation_status():
     return collaboration.status_summary(codex_runtime=registry.cached_codex_runtime())
 
 
+@app.get("/observation/ssh-hosts")
+async def observation_ssh_hosts():
+    return {"hosts": await asyncio.to_thread(discover_ssh_hosts)}
+
+
+@app.get("/observation/ssh-sources")
+async def observation_ssh_sources():
+    return {"sources": collaboration.get_ssh_sources()}
+
+
+@app.put("/observation/ssh-sources")
+async def save_observation_ssh_sources(payload: dict):
+    try:
+        if set(payload) != {"sources"}:
+            raise ValueError("请提供 SSH 观察源列表。")
+        return {"sources": collaboration.save_ssh_sources(payload["sources"])}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/observation/ssh-test")
+async def test_observation_ssh_source(payload: dict):
+    try:
+        if set(payload) - {"host", "remote_path"}:
+            raise ValueError("连接测试只接受主机别名与远端路径。")
+        source = validate_ssh_source(payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return await asyncio.to_thread(test_ssh_source, source["host"], source["remote_path"], mock=MOCK)
+
+
 @app.get("/state")
 async def state():
     return {"runs": [public(run) for run in sorted(runs.values(), key=lambda r: r["started"], reverse=True)[:100]],
@@ -447,6 +479,7 @@ async def export_backend_config():
         "app_version": APP_VERSION,
         "agents": _safe_agent_export(),
         "workflow": workflow,
+        "ssh_sources": validate_ssh_sources(collaboration.get_ssh_sources()),
         "observation": {
             "mode": "readonly_jsonl",
             "sources": [s["path"] for s in collaboration.status_summary()["sources"]],
@@ -522,13 +555,21 @@ def _validate_backend_import(payload: dict):
         if current_name != wf.name or not wf_row:
             diffs.append({"section": "工作流", "key": "workflow", "current": current_name or "默认工作流", "next": wf.name})
 
-    return validated_agents, validated_workflow, diffs
+    validated_sources = None
+    if "ssh_sources" in payload:
+        validated_sources = validate_ssh_sources(payload["ssh_sources"])
+        current_sources = collaboration.get_ssh_sources()
+        if current_sources != validated_sources:
+            diffs.append({"section": "远程 SSH 观察源", "key": "ssh_sources",
+                          "current": current_sources, "next": validated_sources})
+
+    return validated_agents, validated_workflow, validated_sources, diffs
 
 
 @app.post("/config/validate-import")
 async def validate_backend_import_endpoint(payload: dict):
     try:
-        _agents, _wf, diffs = _validate_backend_import(payload)
+        _agents, _wf, _sources, diffs = _validate_backend_import(payload)
         return {"valid": True, "diffs": diffs}
     except (ValueError, ValidationError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -539,7 +580,7 @@ async def apply_backend_import_endpoint(payload: dict):
     if runtime:
         raise HTTPException(status_code=409, detail="请等待当前任务结束再导入配置。")
     try:
-        validated_agents, validated_workflow, diffs = _validate_backend_import(payload)
+        validated_agents, validated_workflow, validated_sources, diffs = _validate_backend_import(payload)
     except (ValueError, ValidationError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     for profile in validated_agents:
@@ -548,6 +589,8 @@ async def apply_backend_import_endpoint(payload: dict):
     if validated_workflow is not None:
         db.execute("INSERT OR REPLACE INTO preferences VALUES ('workflow', ?)", (validated_workflow.model_dump_json(),))
         db.commit()
+    if validated_sources is not None:
+        collaboration.save_ssh_sources(validated_sources)
     return {"applied": True, "changes": len(diffs)}
 
 

@@ -3,6 +3,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
+const { NotificationManager } = require('./notifications.cjs');
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function runSmoke(window, api, root) {
@@ -19,6 +20,7 @@ async function runSmoke(window, api, root) {
   const health = await api('GET', '/health');
   assert.equal(health.ok, true);
   assert.equal(health.db_schema, 1);
+  assert.equal(health.version, '0.2.0');
 
   const compatOk = await api('GET', '/system/db-compatibility?min_schema=1&target_schema=1');
   assert.equal(compatOk.compatible, true);
@@ -26,6 +28,60 @@ async function runSmoke(window, api, root) {
 
   const compatBlocked = await api('GET', '/system/db-compatibility?min_schema=99&target_schema=99');
   assert.equal(compatBlocked.compatible, false);
+
+  const sshSource = {
+    host: 'mjq-server', remote_path: '~/.agentnexus/logs/collaboration.jsonl', enabled: true, label: 'Mock SSH',
+  };
+  const putSources = (sources) => api('PUT', '/observation/ssh-sources', { sources });
+  await assert.rejects(putSources([{ ...sshSource, host: 'bad;rm -rf /' }]), /SSH 主机别名/);
+  for (const remote_path of ['/tmp/a;id', '/etc/passwd', '/tmp/../example.jsonl']) {
+    await assert.rejects(putSources([{ ...sshSource, remote_path }]), /远端路径/);
+  }
+  await assert.rejects(putSources([{ ...sshSource, enabled: 'true' }]), /布尔值/);
+  assert.deepEqual(await putSources([sshSource]), { sources: [sshSource] });
+  assert.deepEqual(await api('GET', '/observation/ssh-sources'), { sources: [sshSource] });
+  assert.ok(Array.isArray((await api('GET', '/observation/ssh-hosts')).hosts));
+  await wait(async () => {
+    const { mock, remote_sources } = await api('GET', '/observation/status');
+    return mock && remote_sources.some((source) =>
+      source.host === sshSource.host && source.enabled && source.status === 'waiting' && source.exists);
+  }, 'mock SSH polling');
+  assert.deepEqual(await api('POST', '/observation/ssh-test', {
+    host: sshSource.host, remote_path: sshSource.remote_path,
+  }), {
+    ok: true, reachable: true, exists: true, size: 0, updated_at: '2026-12-02T00:00:00+00:00',
+    host: sshSource.host, remote_path: sshSource.remote_path, error: null,
+  });
+  const localEvent = {
+    event_id: 'ssh-smoke-local', collaboration_session_id: 'local-smoke-session',
+    timestamp: '2026-12-02T00:00:00Z', event_type: 'task.completed', source_agent: 'Codex',
+    summary: 'Mock local report', source: 'mock',
+  };
+  const remoteEvent = {
+    ...localEvent, event_id: 'ssh-smoke-remote', collaboration_session_id: 'remote-smoke-session',
+    host: sshSource.host, workspace_name: 'Mock workspace', summary: 'Mock remote report',
+  };
+  fs.writeFileSync(path.join(root, 'collaboration-fixture.jsonl'), [localEvent, remoteEvent].map((row) => JSON.stringify(row)).join('\n') + '\n');
+  const notifications = new NotificationManager({ smoke: true });
+  notifications.notify = (message) => message;
+  const notice = notifications.handleCollaborationEvent(remoteEvent);
+  assert.equal(notice.title, '[mjq-server] Codex 任务已完成');
+  assert.ok(!notice.safeBody.includes(remoteEvent.summary));
+
+  await wait(() => page('document.querySelector(".recent-item .host-badge")?.textContent === "mjq-server"'), 'sidebar host badge');
+  await page('document.querySelector(".local-state").click()');
+  await wait(() => page('document.querySelector(".status-source-list")?.innerText.includes("SSH · mjq-server")'), 'SSH status popover');
+  await page('document.querySelector(".status-popover button[title*=关闭]").click()');
+  await page(`(() => {
+    const select = document.querySelector('[aria-label="主机筛选"]');
+    select.value = 'mjq-server';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  })()`);
+  await wait(() => page('document.querySelectorAll(".session-links button").length === 1 && document.querySelector(".session-links button").textContent.includes("remote-smoke-session")'), 'host filtering');
+  await page('document.querySelector(".session-links button").click()');
+  await wait(() => page('document.querySelector(".event-header .host-badge")?.textContent.includes("SSH · mjq-server · Mock workspace")'), 'event source badge');
+  await page('Array.from(document.querySelectorAll(".nav-item")).find(b => b.textContent.includes("实时工作流")).click()');
+  await wait(() => page('document.querySelector(".observed-node .host-badge")?.textContent.includes("mjq-server")'), 'live workflow source badge');
 
   // 2. Open Settings via menu & verify all 7 tabs render cleanly
   await wait(() => page('!!document.querySelector(".workspace-menu")'), 'workspace-menu');
@@ -37,6 +93,13 @@ async function runSmoke(window, api, root) {
   for (const tab of ['general', 'appearance', 'storage', 'agents-mcp', 'notifications', 'data-backup', 'about']) {
     await page(`document.querySelector('[data-settings-tab="${tab}"]').click()`);
     await wait(() => page(`!!document.querySelector('[data-section="${tab}"]')`), `section-${tab}`);
+    if (tab === 'agents-mcp') {
+      await wait(() => page(`(() => {
+        const group = document.querySelector('[data-ssh-sources]');
+        return group?.innerText.includes('远程 SSH 观察源') && group.innerText.includes('mjq-server') &&
+          !!group.querySelector('select') && !!group.querySelector('input[value="~/.agentnexus/logs/collaboration.jsonl"]');
+      })()`), 'SSH settings');
+    }
   }
 
   // 3. Verify Appearance font-size & theme updates via real UI controls
@@ -50,6 +113,7 @@ async function runSmoke(window, api, root) {
   const exported = await page('window.nexus.configExport({ dryRun: true })');
   assert.equal(exported.document.schema_version, 1);
   assert.equal(exported.document.app, 'Agent Nexus');
+  assert.deepEqual(exported.document.ssh_sources, [sshSource]);
   const exportStr = JSON.stringify(exported.document).toLowerCase();
   assert.ok(!exportStr.includes('api_key'));
   assert.ok(!exportStr.includes('oauth_token'));
@@ -61,14 +125,19 @@ async function runSmoke(window, api, root) {
     rejectedSecret = true;
   }
   assert.equal(rejectedSecret, true, 'Config import must reject sensitive fields');
+  for (const route of ['/config/validate-import', '/config/apply-import']) {
+    await assert.rejects(api('POST', route, { schema_version: 1, ssh_sources: [{ ...sshSource, remote_path: '/etc/passwd' }] }), /远端路径/);
+  }
 
   const modifiedDoc = {
     ...exported.document,
     ui: { ...exported.document.ui, theme: 'light', fontSize: 'default', closeAction: 'exit' },
+    ssh_sources: [{ ...sshSource, enabled: false }],
   };
   const applyRes = await page(`window.nexus.configApplyImport(${JSON.stringify(modifiedDoc)})`);
   assert.equal(applyRes.applied, true);
   assert.ok(fs.existsSync(applyRes.backupPath), 'Pre-import backup must exist');
+  assert.deepEqual(await api('GET', '/observation/ssh-sources'), { sources: modifiedDoc.ssh_sources });
 
   // 5. Verify 5-Layer Remote Updater Security, Dual-Hash Check, Pre-Update Backup & Rollback
   // 5a. Reject untrusted external URL
@@ -174,12 +243,12 @@ async function runSmoke(window, api, root) {
     mockSrv.close();
   }
 
-  // 6. Verify About metadata reflects v0.1.1
+  // 6. Verify About metadata reflects v0.2.0
   const appInfo = await page('window.nexus.appInfo()');
   assert.equal(appInfo.name, 'Agent Nexus');
-  assert.equal(appInfo.version, '0.1.1');
+  assert.equal(appInfo.version, '0.2.0');
 
-  console.log('Phase 5+Updater smoke: 7 settings tabs, config I/O, URL allowlist, dual SHA-256/SHA-512, tamper rejection, DB gate, pre-update backup & rollback OK.');
+  console.log('Phase 5+Updater smoke: 7 settings tabs, SSH validation and Mock probe, config I/O, URL allowlist, dual SHA-256/SHA-512, tamper rejection, DB gate, pre-update backup & rollback OK.');
 }
 
 module.exports = { runSmoke };

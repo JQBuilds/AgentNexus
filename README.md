@@ -5,7 +5,8 @@ Agent Nexus 是 Windows 上独立运行的本地多 Agent 协作观察与桌面�
 ## 正式版安装、在线更新与卸载（Windows x64）
 
 - **官方 GitHub 仓库与更新源**：https://github.com/JQBuilds/AgentNexus/releases
-- **本地正式安装包归档**：`D:\AgentNexus\releases\v0.1.1\AgentNexus-Setup-0.1.1-x64.exe`（附 `latest.yml`、`SHA256SUMS.txt`、`RELEASE_NOTES.md`、`INSTALL.md`、`KNOWN_ISSUES.md`，同时保留历史 `v0.1.0` 用于随时回滚）
+- **本地正式安装包归档**：`D:\AgentNexus\releases\v0.2.0\AgentNexus-Setup-0.2.0-x64.exe`（附 `latest.yml`、`SHA256SUMS.txt`、`RELEASE_NOTES.md`、`INSTALL.md`、`KNOWN_ISSUES.md`，同时保留历史版本用于随时回滚）
+- **Remote SSH 远端协作观察**：支持在远程 Linux 服务器通过 `antigravity-codex-mcp/scripts/install-remote-mcp.sh` 部署跨平台 MCP 桥接，在 Agent Nexus「设置 → Agent 与 MCP」启用本机 `~/.ssh/config` 主机只读增量采集，统一在 Windows 桌面端查看多主机协作会话与通知。
 - **默认正式安装位置**：`D:\Program Files\Agent Nexus`（支持安装向导自定义路径，自包含 Electron 前端与 PyInstaller Python 后端，安装后无需手动运行 `npm` / `pip` / PowerShell）
 - **启动方式**：桌面快捷方式、开始菜单「Agent Nexus」，或直接双击 `D:\Program Files\Agent Nexus\AgentNexus.exe`
 - **在线更新与回滚**：在「设置 → 关于与更新」点击「检查在线更新」，通过 HTTPS 白名单拉取 GitHub Releases 新版本，经 SHA-256 + SHA-512 双哈希校验、数据库兼容性预检与自动 SQLite 备份后由用户确认启动升级；支持一键回滚至 `D:\AgentNexus\releases` 中的历史版本。

@@ -229,6 +229,24 @@
   .status-rows .tone-warn { color: var(--warning); }
   .status-rows .tone-active { color: var(--accent-ink); }
   .status-rows .tone-muted { color: var(--faint); }
+  .status-rows .status-source-list { display: grid; justify-items: end; }
+  .status-popover { max-height: calc(100vh - 48px); overflow-y: auto; }
+  .host-badge {
+    display: inline-block;
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: min(44%, 220px);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    vertical-align: middle;
+    padding: 1px var(--space-2);
+    border: 1px solid var(--line);
+    border-radius: 5px;
+    color: var(--muted);
+    font-size: 0.86em;
+    font-weight: 400;
+  }
   .inline-action {
     min-height: 20px;
     padding: 0 6px;
@@ -382,6 +400,8 @@
     margin-bottom: 6px;
     padding-left: 4px;
   }
+  .session-host-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .session-links .session-link-id { flex: 1; }
   .session-links button {
     display: flex;
     justify-content: space-between;
@@ -422,6 +442,7 @@
     background: var(--bg);
     flex-wrap: wrap;
   }
+  .session-host-heading select,
   .observe-toolbar select,
   .observe-search {
     background: var(--surface);
@@ -732,6 +753,7 @@
   .graph-node-title { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .graph-node-round { font-size: 10.5px; color: var(--faint); font-weight: 400; }
   .graph-node-agents { margin-top: 3px; font-size: 11px; color: var(--muted); }
+  .graph-node-inner .host-badge { max-width: 100%; font-size: 11px; margin-top: 3px; }
   .graph-node-summary {
     margin-top: 3px;
     font-size: 11.5px;

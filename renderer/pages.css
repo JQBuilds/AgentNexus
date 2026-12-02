@@ -202,6 +202,21 @@
     padding: 8px 10px; border-radius: 7px; border: 1px solid var(--line);
   }
   .setting-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+  .ssh-source-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: var(--space-2);
+    padding: var(--space-2) 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .ssh-source-info { min-width: 0; display: grid; gap: 3px; overflow-wrap: anywhere; }
+  .ssh-source-info code, .ssh-source-info small { color: var(--muted); }
+  .ssh-source-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(185px, 100%), 1fr)); gap: var(--space-2); }
+  .ssh-source-form label { min-width: 0; display: grid; gap: 4px; color: var(--muted); }
+  .ssh-source-form input, .ssh-source-form select { width: 100%; min-width: 0; }
+  .ssh-source-form .ssh-path-field, .ssh-source-form .setting-actions { grid-column: 1 / -1; }
+  .ssh-source-form .setting-actions { flex-wrap: wrap; }
   .status-value { font-size: 12.5px; color: var(--text); white-space: nowrap; }
   .toggle-switch {
     display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; color: var(--muted);

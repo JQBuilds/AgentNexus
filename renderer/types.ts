@@ -251,7 +251,20 @@ export type VerifiedInstaller = {
 };
 export type UpdateProgress = { transferred: number; total: number; percent: number | null };
 export type StateResponse = { runs: Run[]; workspace: string; output: string; mock: boolean; version?: string };
-export type ObservationSession = [string, string, number];
+export type ObservationSession = [string, string, number, host?: string, workspaceName?: string | null];
+export type SshSourceConfig = {
+  host: string;
+  remote_path: string;
+  enabled: boolean;
+  label?: string | null;
+};
+export type RemoteSourceStatus = SshSourceConfig & {
+  status: 'connected' | 'waiting' | 'offline' | 'disabled';
+  exists: boolean;
+  size: number;
+  updated_at: string | null;
+  error: string | null;
+};
 export type ObservationEvent = {
   seq: number;
   event_id: string;
@@ -259,6 +272,8 @@ export type ObservationEvent = {
   timestamp: string;
   project_id?: string | null;
   collaboration_session_id?: string;
+  host?: string;
+  workspace_name?: string | null;
   iteration_id: string | null;
   task_id: string | null;
   parent_task_id: string | null;
@@ -293,6 +308,7 @@ export type ObservationStatus = {
   backend_ok: boolean;
   mock: boolean;
   sources: ObservationSourceStatus[];
+  remote_sources?: RemoteSourceStatus[];
   session_count: number;
   event_count: number;
   last_event_at: string | null;
@@ -305,6 +321,7 @@ export type Action =
   | 'health' | 'collaboration' | 'observationStatus' | 'state' | 'agents' | 'usage'
   | 'workflow' | 'saveWorkflow' | 'runs' | 'skills' | 'artifacts' | 'preview'
   | 'cancel' | 'approval' | 'saveArtifact' | 'saveAgent' | 'refreshAgents' | 'agentUsage'
+  | 'sshHosts' | 'sshSources' | 'saveSshSources' | 'testSshSource'
   | 'systemSummary' | 'systemBackup' | 'historyExport' | 'tempItems' | 'cleanTemp' | 'configExport';
 
 export type NavigateTarget = { page?: Page; sessionId?: string; tab?: SettingsTab; conversation?: string };

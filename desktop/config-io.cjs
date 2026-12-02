@@ -58,6 +58,7 @@ function buildExportDocument({ appVersion, prefs, paths, backendConfig }) {
     },
     agents: Array.isArray(backendConfig?.agents) ? backendConfig.agents : [],
     workflow: backendConfig?.workflow || null,
+    ssh_sources: backendConfig?.ssh_sources ?? [],
     observation: backendConfig?.observation || { mode: 'readonly_jsonl' },
   };
 }

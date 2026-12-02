@@ -5,10 +5,10 @@ import {
 } from 'lucide-react';
 import { ConfigForm } from './chat';
 import { loadAgents, notify, refreshObservation, updatePreferences, useApp, useConfiguration } from './state';
-import { Brand, Disclosure, PageHeading, connectionLabel } from './ui';
+import { Brand, Disclosure, PageHeading, connectionLabel, sshStatusLabel } from './ui';
 import type {
   AppInfo, ConfigImportPreview, McpDiagnostics, PathKey, PathsConfig,
-  SettingsTab, SystemSummary, UpdateCheckResult, UpdateProgress, UpdateTransaction, VerifiedInstaller,
+  RemoteSourceStatus, SettingsTab, SshSourceConfig, SystemSummary, UpdateCheckResult, UpdateProgress, UpdateTransaction, VerifiedInstaller,
 } from './types';
 
 const NAV_ITEMS: { id: SettingsTab; label: string; icon: typeof Sliders }[] = [
@@ -59,6 +59,141 @@ function isoTime(value: string | null | undefined) {
   const d = new Date(value);
   if (Number.isNaN(d.getTime())) return value;
   return d.toLocaleString('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+}
+
+const DEFAULT_SSH_PATH = '~/.agentnexus/logs/collaboration.jsonl';
+const newSshSource: SshSourceConfig = { host: '', remote_path: DEFAULT_SSH_PATH, enabled: true };
+type SshTestResult = Pick<RemoteSourceStatus, 'host' | 'remote_path' | 'exists' | 'size' | 'updated_at' | 'error'> & {
+  ok: boolean;
+  reachable: boolean;
+};
+
+function SshSourcesSettings({ statuses, mock }: { statuses: RemoteSourceStatus[]; mock: boolean }) {
+  const [hosts, setHosts] = useState<string[]>([]);
+  const [sources, setSources] = useState<SshSourceConfig[]>();
+  const [draft, setDraft] = useState(newSshSource);
+  const [editing, setEditing] = useState<number | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [feedback, setFeedback] = useState('');
+  const [error, setError] = useState(false);
+
+  function reportError(reason: unknown) {
+    setError(true);
+    setFeedback(reason instanceof Error ? reason.message : String(reason));
+  }
+
+  useEffect(() => {
+    void window.nexus.api<{ hosts: string[] }>('sshHosts').then((result) => setHosts(result.hosts)).catch(reportError);
+    void window.nexus.api<{ sources: SshSourceConfig[] }>('sshSources').then((result) => setSources(result.sources)).catch(reportError);
+  }, []);
+
+  function changeDraft(next: SshSourceConfig, index = editing) {
+    setDraft(next);
+    setEditing(index);
+    setFeedback('');
+  }
+
+  async function save(next: SshSourceConfig[], resetEditor = false) {
+    setBusy(true);
+    setFeedback('');
+    try {
+      const result = await window.nexus.api<{ sources: SshSourceConfig[] }>('saveSshSources', { sources: next });
+      setSources(result.sources);
+      if (resetEditor) changeDraft(newSshSource, null);
+      void refreshObservation();
+    } catch (reason) {
+      reportError(reason);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function probe() {
+    setBusy(true);
+    setFeedback('');
+    try {
+      const result = await window.nexus.api<SshTestResult>('testSshSource', {
+        host: draft.host, remote_path: draft.remote_path,
+      });
+      setError(!result.reachable || Boolean(result.error));
+      setFeedback(result.error || (result.exists
+        ? `${mock ? 'Mock · ' : ''}${result.host} · 已连接 · ${formatBytes(result.size)} · ${isoTime(result.updated_at)}`
+        : result.reachable ? `${result.host} · 已连接 · 文件尚未写入` : `${result.host} · 离线`));
+    } catch (reason) {
+      reportError(reason);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <section className="settings-group" aria-labelledby="ssh-sources-heading" data-ssh-sources>
+    <div className="setting-block">
+      <strong id="ssh-sources-heading">远程 SSH 观察源</strong>
+      <p className="field-help">{mock ? 'Mock 隔离模式 · ' : ''}复用本机 ~/.ssh/config 的免密连接，只读采集远端 JSONL。</p>
+      {sources?.map((source, index) => {
+        const status = statuses.find((item) => item.enabled && item.host === source.host && item.remote_path === source.remote_path);
+        return <div className="ssh-source-row" key={`${source.host}:${source.remote_path}`}>
+          <div className="ssh-source-info">
+            <strong>{source.label ? `${source.label} · ` : ''}{source.host}</strong>
+            <code>{source.remote_path}</code>
+            <small>{sshStatusLabel[source.enabled ? status?.status ?? 'waiting' : 'disabled']}
+              {source.enabled && status?.exists && ` · ${formatBytes(status.size)}`}
+              {source.enabled && status?.error && ` · ${status.error}`}
+            </small>
+          </div>
+          <div className="setting-actions">
+            <button type="button" className="secondary-button" disabled={busy} aria-label={`${source.enabled ? '停用' : '启用'} ${source.host}`}
+              onClick={() => void save(sources.map((item, i) => i === index ? { ...item, enabled: !item.enabled } : item), editing === index)}>
+              {source.enabled ? '停用' : '启用'}
+            </button>
+            <button type="button" className="text-button" disabled={busy} aria-label={`编辑 ${source.host}`}
+              onClick={() => changeDraft(source, index)}>编辑</button>
+          </div>
+        </div>;
+      })}
+      <form className="ssh-source-form" onSubmit={(event) => {
+        event.preventDefault();
+        if (!sources || busy) return;
+        const next = editing === null ? [...sources, draft] : sources.map((item, i) => i === editing ? draft : item);
+        void save(next, true);
+      }}>
+        {editing === null && <label>发现的 SSH 主机
+          <select value={hosts.includes(draft.host) ? draft.host : ''} disabled={busy || !hosts.length}
+            onChange={(event) => changeDraft({ ...draft, host: event.target.value })}>
+            <option value="">{hosts.length ? '选择别名' : '暂无可用别名'}</option>
+            {hosts.map((host) => <option key={host}>{host}</option>)}
+          </select>
+        </label>}
+        <label>SSH 主机别名
+          <input value={draft.host} required maxLength={64} disabled={busy}
+            onChange={(event) => changeDraft({ ...draft, host: event.target.value })}/>
+        </label>
+        <label className="ssh-path-field">远端 JSONL 路径
+          <input value={draft.remote_path} required maxLength={240} disabled={busy}
+            onChange={(event) => changeDraft({ ...draft, remote_path: event.target.value })}/>
+        </label>
+        <label>显示名称（可选）
+          <input value={draft.label ?? ''} maxLength={40} disabled={busy}
+            onChange={(event) => changeDraft({ ...draft, label: event.target.value || null })}/>
+        </label>
+        <div className="setting-actions">
+          <button type="button" className="secondary-button" disabled={busy || !draft.host || !draft.remote_path}
+            onClick={() => void probe()}>测试只读连接</button>
+          <button type="submit" className="secondary-button"
+            disabled={busy || !sources || (editing === null && sources.length >= 12) || !draft.host || !draft.remote_path}>
+            {editing === null ? '添加并启用' : '保存修改'}
+          </button>
+          {editing !== null && <>
+            <button type="button" className="text-button" disabled={busy} onClick={() => changeDraft(newSshSource, null)}>取消编辑</button>
+            <button type="button" className="text-button" disabled={busy}
+              onClick={() => sources && void save(sources.filter((_, index) => index !== editing), true)}>移除观察源</button>
+          </>}
+        </div>
+      </form>
+      {sources?.length === 12 && editing === null && <p className="field-help">已达到 12 项观察源上限。</p>}
+      {feedback && <p className="field-help" role={error ? 'alert' : 'status'}>{feedback}</p>}
+    </div>
+  </section>;
 }
 
 export function SettingsPage() {
@@ -317,7 +452,7 @@ export function SettingsPage() {
             </select>
           </div>
           <div className="setting-row">
-            <div><strong>关闭窗口行为</strong><small>后台驻留托盘时仅继续监听本地 MCP 事件，不触发模型推理</small></div>
+            <div><strong>关闭窗口行为</strong><small>后台驻留托盘时继续采集协作事件，不触发模型推理</small></div>
             <select aria-label="关闭窗口行为" value={preferences.closeAction} onChange={(e) => void updatePreferences({ closeAction: e.target.value as 'exit' | 'tray' })}>
               <option value="exit">完全退出软件</option>
               <option value="tray">最小化至系统托盘</option>
@@ -502,6 +637,8 @@ export function SettingsPage() {
             </div>
           </div>
         </div>
+
+        <SshSourcesSettings statuses={observationStatus?.remote_sources ?? []} mock={Boolean(observationStatus?.mock)}/>
 
         <div className="settings-group">
           <div className="setting-block">

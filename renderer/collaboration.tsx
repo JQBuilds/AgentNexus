@@ -3,7 +3,7 @@ import {
   ArrowLeft, ArrowRight, Boxes, Folder, GitBranch, ListTree, Orbit, PanelRight, Search, X,
 } from 'lucide-react';
 import { ReactFlow, Background, Controls, type Node, type Edge } from '@xyflow/react';
-import { Disclosure, IconButton, Markdown } from './ui';
+import { Disclosure, HostBadge, IconButton, Markdown } from './ui';
 import { notify, useApp } from './state';
 import type { ObservationEvent } from './types';
 
@@ -98,7 +98,7 @@ function eventCategory(event: ObservationEvent): string {
 
 export function Collaboration({ graph = false, search = false }: { graph?: boolean; search?: boolean }) {
   const {
-    observedSessions: sessions,
+    observedSessions,
     observationStatus,
     activeSessionId: session,
     selectSession: select,
@@ -107,6 +107,7 @@ export function Collaboration({ graph = false, search = false }: { graph?: boole
   } = useApp();
 
   const [events, setEvents] = useState<ObservationEvent[]>([]);
+  const [hostFilter, setHostFilter] = useState('');
   const [filter, setFilter] = useState('');
   const [iteration, setIteration] = useState('');
   const [panel, showPanel] = useState(false);
@@ -114,6 +115,24 @@ export function Collaboration({ graph = false, search = false }: { graph?: boole
   const [older, setOlder] = useState(true);
   const [visualMode, setVisualMode] = useState<'graph' | 'sequence'>('graph');
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const hosts = [...new Set(observedSessions.map((item) => item[3] || 'local'))];
+  const selectedHost = hosts.length > 1 && hosts.includes(hostFilter) ? hostFilter : '';
+  const sessions = observedSessions.filter((item) => !selectedHost || (item[3] || 'local') === selectedHost);
+  const sessionInfo = observedSessions.find(([id]) => id === session);
+  const hostSelect = hosts.length > 1 && <select aria-label="主机筛选" value={selectedHost} onChange={(e) => {
+    const host = e.target.value;
+    setHostFilter(host);
+    if (host && sessionInfo && (sessionInfo[3] || 'local') !== host) {
+      select(observedSessions.find((item) => (item[3] || 'local') === host)?.[0] || '');
+    }
+  }}>
+    <option value="">全部主机</option>
+    {hosts.map((host) => <option key={host} value={host}>{host === 'local' ? '本地' : host}</option>)}
+  </select>;
+
+  useEffect(() => {
+    if (sessionInfo && selectedHost && (sessionInfo[3] || 'local') !== selectedHost) setHostFilter('');
+  }, [sessionInfo, selectedHost]);
 
   const ask = (payload: object) => window.nexus.api<ObservationEvent[]>('collaboration', payload);
 
@@ -175,7 +194,7 @@ export function Collaboration({ graph = false, search = false }: { graph?: boole
     const needle = filter.trim().toLowerCase();
     const haystack = [
       e.summary, e.task_id, e.parent_task_id, e.source_agent, e.target_agent,
-      e.model, e.iteration_id, labels[e.event_type], statuses[e.status || ''],
+      e.model, e.iteration_id, e.host, e.workspace_name, labels[e.event_type], statuses[e.status || ''],
     ].filter(Boolean).join(' ').toLowerCase();
     return haystack.includes(needle);
   }), [ordered, iteration, filter]);
@@ -240,7 +259,8 @@ export function Collaboration({ graph = false, search = false }: { graph?: boole
 
   if (!session && !graph && !search) {
     const activeTask = observationStatus?.active_task;
-    const hasSources = observationStatus?.sources.some((s) => s.exists);
+    const hasSources = observationStatus?.sources.some((s) => s.exists) ||
+      observationStatus?.remote_sources?.some((s) => s.status === 'connected');
     return <section className="observation-welcome">
       <div className="welcome-center">
         <div className="welcome-lockup">
@@ -294,9 +314,10 @@ export function Collaboration({ graph = false, search = false }: { graph?: boole
           <span>{hasSources ? `已接入 ${observationStatus?.event_count ?? 0} 条真实事件` : '等待事件日志'}</span>
         </div>
         {sessions.length > 0 && <div className="session-links">
-          <div className="session-links-title">最近协作会话</div>
-          {sessions.slice(0, 5).map(([id, stamp, count]) => <button type="button" key={id} onClick={() => select(id)}>
+          <div className="session-links-title session-host-heading"><span>最近协作会话</span>{hostSelect}</div>
+          {sessions.slice(0, 5).map(([id, stamp, count, host, workspaceName]) => <button type="button" key={id} onClick={() => select(id)}>
             <span className="session-link-id">{id}</span>
+            <HostBadge host={host} workspace={workspaceName}/>
             <small>{formatTime(stamp)} · {count} 条事件</small>
           </button>)}
         </div>}
@@ -306,12 +327,14 @@ export function Collaboration({ graph = false, search = false }: { graph?: boole
 
   return <section className="observation">
     <div className="observe-toolbar">
+      {hostSelect}
       <select aria-label="协作会话" value={session} onChange={(e) => select(e.target.value)}>
         <option value="">选择协作会话</option>
-        {sessions.map(([id, stamp, count]) => (
-          <option key={id} value={id}>{id} · {formatTime(stamp)} · {count} 条</option>
+        {sessions.map(([id, stamp, count, host]) => (
+          <option key={id} value={id}>{id}{host && host !== 'local' ? ` · SSH · ${host}` : ''} · {formatTime(stamp)} · {count} 条</option>
         ))}
       </select>
+      <HostBadge host={sessionInfo?.[3]} workspace={sessionInfo?.[4]}/>
       <select aria-label="迭代筛选" value={iteration} onChange={(e) => setIteration(e.target.value)}>
         <option value="">全部迭代</option>
         {rounds.map((round) => <option key={round} value={round}>{round}</option>)}
@@ -505,6 +528,7 @@ function EventItem({ event, expandedByDefault = false }: { event: ObservationEve
       {event.role && <span className="event-role">{roleLabels[event.role] || event.role}</span>}
       <span className={'event-kind-pill pill-' + category}>{typeLabel}</span>
       {showStatusPill && <span className={'event-status-pill pill-' + category}>{statusLabel}</span>}
+      <HostBadge host={event.host} workspace={event.workspace_name}/>
       <span className="event-header-spacer"/>
       <span className="event-source">{sources[event.source] || event.source}</span>
       <time dateTime={event.timestamp}>{formatTime(event.timestamp)}</time>
@@ -656,6 +680,7 @@ function CollaborationGraph({
               {event.status ? ` · ${statuses[event.status] || event.status}` : ''}
             </div>
             <div className="graph-node-summary">{(event.summary || '').slice(0, 44)}</div>
+            <HostBadge host={event.host} workspace={event.workspace_name}/>
           </div>,
         },
         className: `observed-node node-cat-${cat}${event.status === 'running' ? ' active-node' : ''}${event.event_id === selectedId ? ' selected-node' : ''}`,
@@ -769,6 +794,7 @@ function SequenceDiagram({
                 {event.status && (statuses[event.status] || event.status) !== (labels[event.event_type] || event.event_type) && (
                   <span className={'event-status-pill pill-' + cat}>{statuses[event.status] || event.status}</span>
                 )}
+                <HostBadge host={event.host} workspace={event.workspace_name}/>
                 <span className="sequence-summary">{event.summary}</span>
                 <time>{formatTime(event.timestamp)}</time>
               </div>

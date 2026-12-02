@@ -10,7 +10,7 @@ import { AgentsPage } from './agents';
 import { Chat, chooseWorkspace, runTitle } from './chat';
 import { SettingsPage } from './settings';
 import { loadAgents, notify, refreshObservation, updatePreferences, useApp, useConfiguration } from './state';
-import { Brand, Disclosure, IconButton, Markdown, PageHeading, SideSheet, StateBadge } from './ui';
+import { Brand, Disclosure, HostBadge, IconButton, Markdown, PageHeading, SideSheet, StateBadge, sshStatusLabel } from './ui';
 import type { ObservationStatus, Page, Run, StateResponse, Theme, Workflow } from './types';
 
 const Workflows = lazy(async () => ({ default: (await import('./workflow')).Workflows }));
@@ -343,10 +343,16 @@ function StatusPopover({
       </div>
       <div>
         <dt>MCP 事件采集</dt>
-        <dd className={existingSources.length ? 'tone-ok' : 'tone-muted'}>
+        <dd className={`status-source-list ${existingSources.length ? 'tone-ok' : 'tone-muted'}`}>
           {existingSources.length
             ? `已接入 ${existingSources.length} 个日志源 · ${status?.session_count ?? 0} 会话 / ${status?.event_count ?? 0} 事件`
             : '等待事件日志写入'}
+          {status?.remote_sources?.filter((source) => source.enabled).map((source) => (
+            <span className={source.status === 'offline' ? 'tone-warn' : 'tone-muted'}
+              key={`${source.host}:${source.remote_path}`} title={source.error || source.remote_path}>
+              SSH · {source.host}{source.label ? ` · ${source.label}` : ''} · {sshStatusLabel[source.status]}
+            </span>
+          ))}
         </dd>
       </div>
       <div>
@@ -442,7 +448,7 @@ function Sidebar({ resize, commitResize }: { resize: (value: number) => void; co
         {recent ? <ChevronDown size={13}/> : <ChevronRight size={13}/>}
       </button>
       {recent && (observedSessions.length ? <div className="recent-items">
-        {observedSessions.slice(0, 10).map(([id, stamp, count]) => {
+        {observedSessions.slice(0, 10).map(([id, stamp, count, host]) => {
           const isCurrent = activeSessionId === id && ['observe', 'live', 'search'].includes(page);
           return <button
             type="button"
@@ -455,6 +461,7 @@ function Sidebar({ resize, commitResize }: { resize: (value: number) => void; co
             }}
           >
             <span className="recent-item-title">{id}</span>
+            <HostBadge host={host} compact/>
             <small className="recent-item-count">{count}</small>
           </button>;
         })}

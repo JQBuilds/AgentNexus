@@ -111,12 +111,12 @@ function loadPaths({ smoke = false, testRootOverride = '' } = {}) {
       backups: path.join(testRoot, 'backups'),
       temp: path.join(testRoot, 'temp'),
       releases: path.join(testRoot, 'releases'),
-      skills: fs.existsSync(DEFAULT_SKILLS) ? normalizePath(DEFAULT_SKILLS) : path.join(testRoot, 'skills'),
+      skills: path.join(testRoot, 'skills'),
       isTest: true,
       testRoot,
       configFile: path.join(testRoot, 'data', 'paths.json'),
     };
-    for (const k of ['data', 'workspace', 'output', 'logs', 'backups', 'temp', 'releases']) {
+    for (const k of PATH_KEYS) {
       fs.mkdirSync(isolated[k], { recursive: true });
     }
     return isolated;

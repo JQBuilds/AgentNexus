@@ -3,6 +3,13 @@
 All notable changes to Agent Nexus are documented in this file.
 Versioning follows [Semantic Versioning](https://semver.org/).
 
+## [0.2.0] - 2026-12-02
+
+### Added
+- Read-only SSH observation of Linux collaboration logs with persistent byte cursors, rotation handling, and isolated Mock diagnostics.
+- SSH source management in Agent & MCP settings, including local SSH alias discovery, connection testing, and configuration import and export.
+- Host filtering and source badges across collaboration sessions, live workflows, desktop status, and notifications.
+
 ## [0.1.2] - 2026-12-01
 
 ### Changed

@@ -2,13 +2,21 @@ import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from
 import { Check, ChevronDown, Circle, Copy } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import type { Agent, AgentId, Effort, Permission, Status } from './types';
+import type { Agent, AgentId, Effort, Permission, RemoteSourceStatus, Status } from './types';
 
 export const statusLabel: Record<Status, string> = {
   pending: '待执行', queued: '排队中', running: '运行中', waiting_approval: '等待审批',
   completed: '已完成', failed: '失败', cancelled: '已取消',
 };
 export const connectionLabel = { connected: '已连接', unavailable: '不可用', unconfigured: '未配置', needs_auth: '待授权', disabled: '已停用', mock: 'Mock 测试' };
+export const sshStatusLabel: Record<RemoteSourceStatus['status'], string> = {
+  connected: '已连接', waiting: '等待写入', offline: '离线', disabled: '已停用',
+};
+export function HostBadge({ host, workspace, compact = false }: { host?: string; workspace?: string | null; compact?: boolean }) {
+  if (!host || host === 'local') return null;
+  const text = `${compact ? '' : 'SSH · '}${host}${workspace ? ` · ${workspace}` : ''}`;
+  return <span className="host-badge" title={text}>{text}</span>;
+}
 export function Brand({ small = false }: { small?: boolean }) {
   return <span className={small ? 'brand-mark small' : 'brand-mark'} aria-hidden="true">
     <svg viewBox="0 0 1024 1024" fill="none" xmlns="http://www.w3.org/2000/svg">

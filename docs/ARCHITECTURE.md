@@ -2,7 +2,7 @@
 
 ## 协作观察链路
 
-原 MCP 以追加 JSONL 记录公开任务与遥测（默认 `D:/AgentNexus/logs/collaboration.jsonl` 与 `D:/AgentNexus/logs/codex-mcp-telemetry.jsonl`，并在旧路径文件存在时只读兼容历史 `D:/AI_Logs/...` 遥测文件）。Antigravity 通过 `report_collaboration_event` 主动提交规划、任务分派、审查与迭代事件。FastAPI 增量导入 SQLite（`D:/AgentNexus/data/nexus.sqlite3`），按 `event_id` 去重与游标查询，并提供轻量只读 `GET /observation/status` 与 `GET /collaboration/recent` 分层汇总采集源、活跃任务、Antigravity/Codex 最近活动及已缓存的 Codex 运行时可用性（观察层不主动启动 Codex 进程，不消耗模型）。前端通过 Zustand 单一共享轮询更新会话与状态，避免侧栏与工作台重复轮询。桥接可独立运行，观察文件写入失败不会改变原工具响应。
+原 MCP 以追加 JSONL 记录公开任务与遥测（Windows 默认 `D:/AgentNexus/logs/collaboration.jsonl` 与 `D:/AgentNexus/logs/codex-mcp-telemetry.jsonl`，Linux/macOS 默认 `~/.agentnexus/logs/collaboration.jsonl`，并附带 `host` 与脱敏项目短名 `workspace_name`）。Antigravity 通过 `report_collaboration_event` 主动提交规划、任务分派、审查与迭代事件。FastAPI 增量导入 SQLite（`D:/AgentNexus/data/nexus.sqlite3`），按 `event_id` 去重与游标查询；除本地日志文件外，`backend/remote_collector.py` 支持复用本机 `~/.ssh/config` 免密配置（兼容软链接与本地 `Include`），通过固定只读 Python 帧协议（`ssh -o BatchMode=yes` + `os.pread` 字节偏移，严禁自定义远程 Shell 命令）增量拉取远端 Linux 服务器上的 `collaboration.jsonl`。`GET /observation/status` 分层汇总本地与各已启用 SSH 远端采集源状态、活跃任务、Antigravity/Codex 最近活动及已缓存的 Codex 运行时可用性（观察层不主动启动 Codex 进程，不消耗模型）。前端通过 Zustand 单一共享轮询更新会话与状态，避免侧栏与工作台重复轮询。桥接可独立运行，观察文件写入失败不会改变原工具响应。
 
 ## 桌面产品化、路径隔离与打包运行时
 

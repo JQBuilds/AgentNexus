@@ -97,12 +97,15 @@ class NotificationManager {
     const taskId = event.task_id || '';
     const sourceAgent = event.source_agent || 'Codex';
     const target = { page: 'observe', sessionId };
+    const prefix = event.host !== 'local' && typeof event.host === 'string' &&
+      /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(event.host)
+      ? `[${event.host}] ` : '';
 
     if (type === 'task.completed' && sourceAgent.toLowerCase() === 'codex') {
       return this.notify({
         category: 'codexCompleted',
         dedupeKey: `collab:${event.event_id}`,
-        title: 'Codex 任务已完成',
+        title: prefix + 'Codex 任务已完成',
         safeBody: `会话 ${sessionId || '当前协作'} 中的任务 ${taskId || ''} 已完成。`,
         body: `${sessionId} · ${(event.summary || '任务执行完成').slice(0, 140)}`,
         target,
@@ -112,7 +115,7 @@ class NotificationManager {
       return this.notify({
         category: 'codexFailed',
         dedupeKey: `collab:${event.event_id}`,
-        title: 'Codex 任务执行失败',
+        title: prefix + 'Codex 任务执行失败',
         safeBody: `会话 ${sessionId || '当前协作'} 中有任务执行失败，请打开查看。`,
         body: `${sessionId} · ${(event.summary || '任务执行失败').slice(0, 140)}`,
         target,
@@ -123,7 +126,7 @@ class NotificationManager {
       return this.notify({
         category: 'reviewSubmitted',
         dedupeKey: `collab:${event.event_id}`,
-        title: 'Antigravity 已提交审查结论',
+        title: prefix + 'Antigravity 已提交审查结论',
         safeBody: `会话 ${sessionId || '当前协作'} 审查结果：${decision}。`,
         body: `${sessionId} (${decision}) · ${(event.summary || '').slice(0, 120)}`,
         target,
@@ -133,7 +136,7 @@ class NotificationManager {
       return this.notify({
         category: 'approvalRequired',
         dedupeKey: `collab:${event.event_id}`,
-        title: '需要人工审批',
+        title: prefix + '需要人工审批',
         safeBody: `会话 ${sessionId || '当前协作'} 正在等待人工确认。`,
         body: `${sessionId} · ${(event.summary || '请打开确认审批请求').slice(0, 140)}`,
         target,
@@ -143,7 +146,7 @@ class NotificationManager {
       return this.notify({
         category: 'sessionCompleted',
         dedupeKey: `collab:${event.event_id}`,
-        title: '多 Agent 协作已结束',
+        title: prefix + '多 Agent 协作已结束',
         safeBody: `协作会话 ${sessionId || ''} 已标记完成。`,
         body: `${sessionId} · ${(event.summary || '协作会话已完成').slice(0, 140)}`,
         target,

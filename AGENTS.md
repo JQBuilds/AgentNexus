@@ -1,6 +1,6 @@
 # Agent Nexus 开发约束
 
-当前阶段为 Windows 桌面产品化与正式版本发布（v0.1.1，Collaboration Observability MVP）。长期坚持 **Antigravity-led, Codex-executed, Agent Nexus-observed** 协作模式：Antigravity 负责需求分析、规划、任务分派、独立审查与验收决策；Codex 负责代码实现、测试与执行报告；Agent Nexus 负责真实协作可视化、通信追踪、迭代历史与成果观察。独立调度保留在高级功能；关键节点通过 `report_collaboration_event` 记录公开事件与来源，未经独立审查证据不得标记验收。
+当前阶段为 Windows 桌面产品化与正式版本发布（v0.2.0，Collaboration Observability + Remote SSH Multi-Host Support）。长期坚持 **Antigravity-led, Codex-executed, Agent Nexus-observed** 协作模式：Antigravity 负责需求分析、规划、任务分派、独立审查与验收决策；Codex 负责代码实现、测试与执行报告；Agent Nexus 负责真实协作可视化、通信追踪、迭代历史与成果观察。独立调度保留在高级功能；关键节点通过 `report_collaboration_event` 记录公开事件与来源，未经独立审查证据不得标记验收。
 
 - **视觉与 UI 规范**：桌面产品以协作观察为默认入口，以 Claude Desktop 的克制留白、单层轻量标题栏、中性背景与低饱和陶土橙强调为长期视觉参考（保持 Agent Nexus 独立轨道品牌标识，不复制第三方专有品牌与未授权字体）。所有新增 UI 遵循 [UI_DESIGN.md](docs/UI_DESIGN.md)，复用 `renderer/ui.tsx`、颜色和排版令牌，遵循 Windows 高 DPI 下的中文 400/500 字重收敛、本地字体回退、键盘可达、明暗主题、字体大小/密度调节与分层真实状态展示。
 - **统一 D 盘目录与正式安装隔离规范（长期约束）**：
